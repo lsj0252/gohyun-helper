@@ -2,13 +2,17 @@
 // api.js: Apps Script 웹앱과 대화하는 곳
 // - 모든 응답 모양: { ok: true, data } 또는 { ok: false, error: 'PIN'|'SERVER', message }
 // - API_URL이 비어 있으면 가짜 데이터(MOCK)로 동작해요.
-//   주소창 뒤에 ?demo=empty / ?demo=error / ?demo=pin 을 붙이면 빈 상태·실패·PIN 화면을 미리 볼 수 있어요.
+//   주소창 뒤에 ?mock=1 / ?demo=empty / ?demo=error / ?demo=pin 을 붙이면
+//   (URL이 있어도) 가짜 데이터·빈 상태·실패·PIN 화면을 미리 볼 수 있어요.
 // =========================================================
 (function () {
   'use strict';
 
-  var URL = (window.APP_CONFIG && window.APP_CONFIG.API_URL) || '';
-  var DEMO = new URLSearchParams(location.search).get('demo') || '';
+  var PARAMS = new URLSearchParams(location.search);
+  var DEMO = PARAMS.get('demo') || '';
+  // ?demo=... 또는 ?mock=1 이면 URL이 있어도 가짜 데이터로 (디자인 확인용)
+  var FORCE_MOCK = !!DEMO || PARAMS.get('mock') === '1';
+  var URL = FORCE_MOCK ? '' : ((window.APP_CONFIG && window.APP_CONFIG.API_URL) || '');
 
   // ----- 진짜 호출 -----
   // Content-Type을 일부러 안 붙여요 → 브라우저가 text/plain으로 보내서

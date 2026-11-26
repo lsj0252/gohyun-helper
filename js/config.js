@@ -4,5 +4,5 @@
 // - 비워 두면('') 가짜 데이터로 화면 미리보기가 돼요.
 // =========================================================
 window.APP_CONFIG = {
-  API_URL: ''
+  API_URL: 'https://script.google.com/macros/s/AKfycbyHm9mCP6A8Tr7AzUpWswLqAdean02NXYR_R4ji-dcYBSvCsTo2nQCAwejMS-MqVJSX/exec'
 };

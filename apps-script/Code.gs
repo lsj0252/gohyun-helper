@@ -7,7 +7,7 @@
  *
  * 진행 상황
  *   ✅ 2단계: 설정·링크관리 읽기, PIN 확인, dashboard(title·today·links)
- *   ⬜ 3단계: 계획 시트 → 오늘 일정, 다가오는 중요 일정
+ *   ✅ 3단계: 계획 시트 → 오늘 일정, 다가오는 중요 일정(D-day), 가짜 일정 생성(makeTestPlan)
  *   ⬜ 4단계: 공유 체크(toggleCheck, checks)
  *   ⬜ 5단계: 급식(나이스)
  *   ⬜ 6단계: 날씨(기상청)·미세먼지(에어코리아)
@@ -89,9 +89,12 @@ function getDashboard_(settings) {
   var data = {
     title: settings.SCHOOL_TITLE || '업무 도우미',
     today: getToday_()
-    // TODO(3단계~6단계): todayEvents, upcoming, meal, weather, air
+    // TODO(4단계~6단계): 체크 상태, meal, weather, air
   };
-  // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답
+  // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답 (실패한 칸은 null)
+  var plan = safe_(function () { return readPlan_(settings); }, null);
+  data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date); }, null) : null;
+  data.upcoming = plan ? safe_(function () { return getUpcoming_(plan, data.today.date, settings); }, null) : null;
   data.links = safe_(function () { return getLinks_(); }, null);
   return data;
 }
@@ -215,14 +218,185 @@ function getLinks_() {
 }
 
 
+// ===================== 계획 시트 (일정) =====================
+
+var PLAN_HEADERS = ['시작일', '종료일', '시간', '내용', '대상', '구분', '중요', '담당'];
+
+/** 설정에 PLAN_SHEET_ID가 있으면 그 시트의 PLAN_SHEET_TAB 탭, 없으면 이 파일의 '테스트계획' 탭 */
+function getPlanSheet_(settings) {
+  var raw = String(settings.PLAN_SHEET_ID || '').trim();
+  if (!raw) {
+    var test = SpreadsheetApp.getActive().getSheetByName(TAB.TEST_PLAN);
+    if (!test) throw new Error("'" + TAB.TEST_PLAN + "' 탭이 없어요.");
+    return test;
+  }
+  // 시트 주소 전체를 붙여넣어도 ID만 뽑아서 쓰기
+  var m = raw.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  var id = m ? m[1] : raw;
+  var tabName = String(settings.PLAN_SHEET_TAB || '').trim() || '계획';
+  var sh = SpreadsheetApp.openById(id).getSheetByName(tabName);
+  if (!sh) throw new Error("계획 시트에 '" + tabName + "' 탭이 없어요.");
+  return sh;
+}
+
+/**
+ * 계획 시트를 읽어서 일정 배열로 만들어요.
+ * - 시작일이 날짜가 아닌 줄(빈 줄, 메모 줄)은 건너뛰기
+ * - 종료일이 비거나 시작일보다 앞이면 하루짜리
+ */
+function readPlan_(settings) {
+  var sh = getPlanSheet_(settings);
+  var tz = sh.getParent().getSpreadsheetTimeZone() || TZ;
+  var rows = readTable_(sh, true);
+  var out = [];
+  rows.forEach(function (r) {
+    var start = toYmd_(r['시작일'], tz);
+    if (!start) return;
+    var end = toYmd_(r['종료일'], tz);
+    if (!end || end < start) end = start;
+    var content = String(r['내용'] || '').trim();
+    if (!content) return;
+    // 시간은 '보이는 글자'로 읽어요 (시트의 시간 값은 1899년 날짜가 붙어 와서 몇 분씩 어긋나는 문제가 있어요)
+    var time = normalizeTime_(r._display['시간']);
+    out.push({
+      key: makeKey_(start, content, time),
+      startDate: start,
+      endDate: end,
+      time: time,
+      content: content,
+      target: String(r['대상'] || '').trim(),
+      category: String(r['구분'] || '').trim(),
+      important: isTrue_(r['중요']),
+      owner: String(r['담당'] || '').trim()
+    });
+  });
+  return out;
+}
+
+/** 오늘 일정: 시작일 ≤ 오늘 ≤ 종료일. 시간 없는 건 위로, 나머지는 시간순 */
+function getTodayEvents_(plan, today) {
+  return plan
+    .filter(function (e) { return e.startDate <= today && today <= e.endDate; })
+    .sort(function (a, b) { return timeSortKey_(a.time) - timeSortKey_(b.time); })
+    .map(function (e) {
+      return {
+        key: e.key, startDate: e.startDate, endDate: e.endDate, time: e.time,
+        content: e.content, target: e.target, category: e.category, owner: e.owner,
+        checked: false // TODO(4단계): 체크기록 탭에서 읽기
+      };
+    });
+}
+
+/** 다가오는 중요 일정: 중요=TRUE, 시작일이 내일 ~ UPCOMING_DAYS일 뒤, 가까운 순 UPCOMING_COUNT개 */
+function getUpcoming_(plan, today, settings) {
+  var days = toPositiveInt_(settings.UPCOMING_DAYS, 30);
+  var count = toPositiveInt_(settings.UPCOMING_COUNT, 5);
+  return plan
+    .filter(function (e) {
+      if (!e.important) return false;
+      var d = diffDays_(today, e.startDate);
+      return d >= 1 && d <= days;
+    })
+    .sort(function (a, b) {
+      return (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : 0) ||
+             (timeSortKey_(a.time) - timeSortKey_(b.time));
+    })
+    .slice(0, count)
+    .map(function (e) {
+      return {
+        date: e.startDate, endDate: e.endDate, time: e.time,
+        content: e.content, category: e.category,
+        dday: diffDays_(today, e.startDate),
+        weekday: weekdayOf_(e.startDate)
+      };
+    });
+}
+
+// ----- 날짜·시간 도우미 -----
+
+/** 셀 값 → 'yyyy-MM-dd' (날짜가 아니면 '') */
+function toYmd_(v, tz) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    return isNaN(v.getTime()) ? '' : Utilities.formatDate(v, tz || TZ, 'yyyy-MM-dd');
+  }
+  var s = String(v === null || v === undefined ? '' : v).trim();
+  // 2027-03-02 / 2027.3.2 / 2027. 3. 2. / 2027/3/2
+  var m = s.match(/^(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})/);
+  if (!m) return '';
+  var y = +m[1], mo = +m[2], d = +m[3];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  return y + '-' + pad2_(mo) + '-' + pad2_(d);
+}
+
+/** '9:00' → '09:00', '오후 2:30' → '14:30', 그 외 글자('3교시' 등)는 그대로 */
+function normalizeTime_(s) {
+  s = String(s || '').trim();
+  if (!s) return '';
+  var m = s.match(/^(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::\d{2})?\s*(오전|오후|AM|PM)?$/i);
+  if (!m) return s;
+  var h = +m[2], ap = (m[1] || m[4] || '').toUpperCase();
+  if ((ap === '오후' || ap === 'PM') && h < 12) h += 12;
+  if ((ap === '오전' || ap === 'AM') && h === 12) h = 0;
+  return pad2_(h) + ':' + m[3];
+}
+
+/** 정렬용 숫자: 시간 없음 → 맨 위(-1), 'HH:mm'으로 시작 → 분, 알아볼 수 없는 글자 → 맨 아래 */
+function timeSortKey_(t) {
+  if (!t) return -1;
+  var m = String(t).match(/^(\d{1,2}):(\d{2})/);
+  return m ? (+m[1]) * 60 + (+m[2]) : 24 * 60;
+}
+
+/** 두 'yyyy-MM-dd' 사이 날짜 수 (b - a) */
+function diffDays_(a, b) {
+  var pa = a.split('-').map(Number), pb = b.split('-').map(Number);
+  return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000);
+}
+
+function weekdayOf_(ymd) {
+  var p = ymd.split('-').map(Number);
+  return WEEKDAYS[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()];
+}
+
+function addDaysYmd_(ymd, n) {
+  var p = ymd.split('-').map(Number);
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n));
+  return d.getUTCFullYear() + '-' + pad2_(d.getUTCMonth() + 1) + '-' + pad2_(d.getUTCDate());
+}
+
+function pad2_(n) { return (n < 10 ? '0' : '') + n; }
+
+function toPositiveInt_(v, def) {
+  var n = parseInt(v, 10);
+  return n > 0 ? n : def;
+}
+
+/** 체크 키: 시작일|내용|시간 을 해시(짧은 지문)로. 같은 일정이면 항상 같은 키 */
+function makeKey_(start, content, time) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, start + '|' + content + '|' + time, Utilities.Charset.UTF_8);
+  return bytes.slice(0, 8).map(function (b) { return ((b + 256) % 256).toString(16); })
+    .map(function (h) { return h.length < 2 ? '0' + h : h; }).join('');
+}
+
+/** 체크박스(true)나 'TRUE', 'O', '✔' 같은 표시면 true */
+function isTrue_(v) {
+  if (v === true) return true;
+  var s = String(v === null || v === undefined ? '' : v).trim().toUpperCase();
+  return ['TRUE', 'O', 'Y', 'YES', '1', 'V', '✔', '✓', '○', '●', '중요'].indexOf(s) > -1;
+}
+
+
 // ===================== 시트 읽기 도우미 =====================
 
 /**
  * 첫 줄을 헤더로 보고, 각 줄을 { 헤더이름: 값 } 객체로 만들어요.
  * → 열 순서가 바뀌어도 이름으로 찾으니까 괜찮아요.
+ * withDisplay가 true면 obj._display 에 '화면에 보이는 글자'도 같이 담아요.
  */
-function readTable_(sheet) {
-  var values = sheet.getDataRange().getValues();
+function readTable_(sheet, withDisplay) {
+  var range = sheet.getDataRange();
+  var values = range.getValues();
+  var display = withDisplay ? range.getDisplayValues() : null;
   if (values.length < 2) return [];
   var headers = values[0].map(function (h) { return String(h || '').trim(); });
   var out = [];
@@ -232,6 +406,10 @@ function readTable_(sheet) {
     if (empty) continue;
     var obj = {};
     headers.forEach(function (h, c) { if (h) obj[h] = row[c]; });
+    if (display) {
+      obj._display = {};   // 화면에 보이는 글자 그대로
+      headers.forEach(function (h, c) { if (h) obj._display[h] = display[r][c]; });
+    }
     out.push(obj);
   }
   return out;
@@ -261,4 +439,83 @@ function testDashboard() {
 function clearCache() {
   CacheService.getScriptCache().removeAll(['links', 'pinFails']);
   console.log('캐시를 비웠어요.');
+}
+
+/** ▶ 오늘 일정·다가오는 중요 일정만 로그로 확인 */
+function testPlan() {
+  var settings = getSettings_();
+  var today = getToday_().date;
+  var plan = readPlan_(settings);
+  console.log('읽은 일정 ' + plan.length + '개 (오늘: ' + today + ', 계획 시트: ' +
+    (settings.PLAN_SHEET_ID ? '외부 시트' : "이 파일의 '" + TAB.TEST_PLAN + "' 탭") + ')');
+  console.log('[오늘 일정]\n' + JSON.stringify(getTodayEvents_(plan, today), null, 2));
+  console.log('[다가오는 중요 일정]\n' + JSON.stringify(getUpcoming_(plan, today, settings), null, 2));
+}
+
+/**
+ * ▶ '테스트계획' 탭을 오늘 날짜 기준 가짜 일정으로 새로 채워요.
+ *   (기존 내용은 지워져요. 실제 계획 시트에는 영향 없음)
+ *   날짜가 바뀌면 다시 실행하면 돼요.
+ */
+function makeTestPlan() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(TAB.TEST_PLAN) || ss.insertSheet(TAB.TEST_PLAN);
+
+  // 헤더가 없거나 모자라면 기본 헤더로 다시 만들기
+  var lastCol = Math.max(sh.getLastColumn(), 1);
+  var headers = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  var missing = PLAN_HEADERS.filter(function (h) { return headers.indexOf(h) < 0; });
+  if (missing.length) {
+    sh.clear();
+    headers = PLAN_HEADERS.slice();
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  }
+
+  // 기존 데이터 줄 지우기 (체크박스 포함)
+  if (sh.getLastRow() > 1) {
+    var old = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getMaxColumns());
+    old.clear();
+    old.clearDataValidations();
+  }
+
+  var t = getToday_().date;
+  var D = function (n) { return addDaysYmd_(t, n); };
+  //  시작일,  종료일, 시간,   내용,                              대상,        구분,   중요,  담당
+  var sample = [
+    [D(0),   '',    '',      '아침 독서 시간 운영',               '전교생',     '학사', false, ''],
+    [D(0),   '',    '08:40', '아침 방송 조회',                    '전교생',     '학사', false, ''],
+    [D(0),   '',    '13:00', '학년 교육과정 협의회',              '담임',       '업무', false, '김교사'],
+    [D(0),   '',    '14:40', '학교폭력 예방 교직원 연수',         '전 교직원',  '연수', false, '박교사'],
+    [D(-2),  D(2),  '',      '교내 독서 주간',                    '전교생',     '행사', false, ''],
+    [D(1),   '',    '10:00', '학부모 공개수업',                   '전교생',     '학사', true,  ''],
+    [D(3),   '',    '15:00', '학교운영위원회',                    '운영위원',   '업무', true,  '이교사'],
+    [D(5),   '',    '',      '현장체험학습',                      '5~6학년',    '행사', true,  ''],
+    [D(9),   D(10), '',      '학예회 리허설',                     '전교생',     '행사', false, ''],
+    [D(14),  '',    '',      '정보공시 마감',                     '담당자',     '업무', true,  ''],
+    [D(25),  '',    '',      '겨울방학식',                        '전교생',     '학사', true,  ''],
+    [D(40),  '',    '',      '졸업식 (30일 밖 → 안 보여야 정상)', '6학년',      '학사', true,  ''],
+    [D(-5),  '',    '',      '지난 일정 (안 보여야 정상)',        '',           '업무', true,  ''],
+    ['',     '',    '',      '',                                  '',           '',     '',    ''],
+    ['메모', '',    '',      '날짜가 아닌 줄 (건너뛰어야 정상)',  '',           '',     '',    '']
+  ];
+
+  // 헤더 순서에 맞춰 줄 만들기 (열 순서가 달라도 OK)
+  var rows = sample.map(function (s) {
+    return headers.map(function (h) {
+      var i = PLAN_HEADERS.indexOf(h);
+      return i < 0 ? '' : s[i];
+    });
+  });
+
+  var col = function (name) { return headers.indexOf(name) + 1; };
+  var n = rows.length;
+  // 시간 열은 '글자'로 (자동으로 시간 값으로 바뀌지 않게)
+  sh.getRange(2, col('시간'), n, 1).setNumberFormat('@');
+  sh.getRange(2, 1, n, headers.length).setValues(rows);
+  sh.getRange(2, col('시작일'), n, 1).setNumberFormat('yyyy-mm-dd');
+  sh.getRange(2, col('종료일'), n, 1).setNumberFormat('yyyy-mm-dd');
+  // 중요 열은 체크박스로 (빈 줄·메모 줄 제외)
+  sh.getRange(2, col('중요'), n - 2, 1).insertCheckboxes();
+
+  console.log("'" + TAB.TEST_PLAN + "' 탭에 가짜 일정 " + (n - 2) + "개를 만들었어요. (오늘: " + t + ')');
 }
