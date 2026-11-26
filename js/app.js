@@ -64,7 +64,10 @@
   // ---------- 제목줄 ----------
   function renderHeader(d) {
     var t = d.today || {};
-    $('today-date').textContent = t.month + '월 ' + t.day + '일 ' + t.weekday + '요일';
+    $('today-date').replaceChildren(
+      h('span', { class: 'marker', text: t.month + '월 ' + t.day + '일' }),
+      ' ' + t.weekday + '요일'
+    );
     $('today-year').textContent = t.year + '년';
     $('school-title').textContent = d.title || '업무 도우미';
     document.title = d.title || '업무 도우미';
@@ -252,7 +255,7 @@
         ));
       });
       frag.appendChild(h('section', { class: 'link-group' },
-        h('h2', { class: 'link-group-title', text: g.category }),
+        h('h2', { class: 'link-group-title marker', text: g.category }),
         grid
       ));
     });
