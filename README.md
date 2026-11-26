@@ -50,7 +50,11 @@ sheet-templates/*.csv   운영 시트 탭 양식
 > 단계별 개발이 끝나면 자세히 채워요. (지금은 1단계: 화면 뼈대)
 
 1. 구글 드라이브에 운영 스프레드시트 만들기 → `sheet-templates`의 CSV로 탭 4개 만들기
+   - 파일 → 가져오기 → 업로드 → **"새 시트 삽입"** 으로 CSV 4개를 하나씩 (탭 이름이 파일 이름이 돼요)
+   - 설정 탭 B열 서식을 **일반 텍스트**로 바꾸고 PIN 입력
 2. 확장 프로그램 → Apps Script → `Code.gs`, `appsscript.json` 붙여넣기
+   - `appsscript.json`이 안 보이면: 왼쪽 ⚙️ 프로젝트 설정 → **"편집기에서 'appsscript.json' 매니페스트 파일 표시"** 체크
+   - 함수 목록에서 `testDashboard` 선택 → ▶ 실행 → 권한 승인 → 실행 로그 확인
 3. API 키 발급: 나이스 교육정보 개방 포털, 공공데이터포털(기상청 단기예보, 에어코리아 대기오염정보)
 4. 스크립트 속성에 `NEIS_KEY`, `DATA_GO_KR_KEY` 저장 → `findSchoolCode()` 실행 → `SCHOOL_CODE`, `OFFICE_CODE` 저장
 5. 배포 → 새 배포 → 웹앱 (실행: 나, 액세스: 모든 사용자) → URL 복사
