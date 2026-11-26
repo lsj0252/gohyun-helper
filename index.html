@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>고현초 업무 도우미</title>
+
+  <!-- 글꼴: 본문 Pretendard, 날짜·분류 제목 Gaegu(손글씨) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@400;700&display=swap">
+
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- ===== PIN 화면 (처음엔 숨김) ===== -->
+  <section id="pin-screen" class="pin-screen" hidden>
+    <form id="pin-form" class="memo pin-memo" autocomplete="off">
+      <h1 class="hand pin-title">업무 도우미</h1>
+      <p class="pin-desc">교직원 PIN을 입력해 주세요</p>
+      <input id="pin-input" class="pin-input" type="password" inputmode="numeric"
+             pattern="[0-9]*" maxlength="8" placeholder="숫자 PIN" aria-label="PIN" required>
+      <label class="pin-remember">
+        <input id="pin-remember" type="checkbox" checked> 이 PC에서 기억하기
+      </label>
+      <button class="pin-btn" type="submit">들어가기</button>
+      <p id="pin-error" class="pin-error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- ===== 메인 화면 ===== -->
+  <main id="main-screen" class="wrap" hidden>
+
+    <!-- 1줄: 제목 -->
+    <header class="top">
+      <div class="date-box">
+        <div id="today-date" class="hand today-date">&nbsp;</div>
+        <div id="today-year" class="today-year">&nbsp;</div>
+      </div>
+      <div class="title-box">
+        <h1 id="school-title" class="school-title">업무 도우미</h1>
+        <div id="updated-at" class="updated-at"></div>
+      </div>
+    </header>
+
+    <!-- 2줄: 메모지 -->
+    <section class="memos">
+      <!-- 왼쪽: 오늘 일정 -->
+      <article class="memo memo-today">
+        <h2 class="memo-title">📌 오늘 일정</h2>
+        <div id="today-events" class="memo-body"></div>
+      </article>
+
+      <!-- 가운데: 날씨 + 다가오는 일정 -->
+      <div class="memo-col">
+        <article class="memo memo-weather">
+          <h2 class="memo-title">🌤️ 남해 날씨</h2>
+          <div id="weather" class="memo-body"></div>
+        </article>
+        <article class="memo memo-upcoming">
+          <h2 class="memo-title">🗓️ 다가오는 중요 일정</h2>
+          <div id="upcoming" class="memo-body"></div>
+        </article>
+      </div>
+
+      <!-- 오른쪽: 급식 -->
+      <article class="memo memo-meal">
+        <h2 class="memo-title">🍚 오늘 급식</h2>
+        <div id="meal" class="memo-body"></div>
+      </article>
+    </section>
+
+    <!-- 3줄: 링크 카드 -->
+    <section id="links" class="links"></section>
+  </main>
+
+  <!-- 짧은 안내 메시지 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

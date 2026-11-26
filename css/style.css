@@ -1,0 +1,449 @@
+/* =========================================================
+   고현초 업무 도우미 - 화면 디자인
+   느낌: 모눈종이 위 흰 메모지 + 테이프 + 압정
+   ========================================================= */
+
+:root {
+  /* 기본 색 */
+  --bg: #f7f5ef;              /* 모눈종이 바탕 */
+  --grid: rgba(95, 140, 190, 0.13); /* 모눈 선 */
+  --paper: #ffffff;           /* 메모지 */
+  --ink: #26292e;             /* 본문 글자 */
+  --muted: #727780;           /* 흐린 글자 */
+  --line: #ebe8e0;            /* 구분선 */
+
+  /* 강조색 3개 */
+  --accent: #2f5d8a;          /* 남색: 제목·체크 */
+  --accent-2: #e0664f;        /* 주홍: D-day·압정 */
+  --tape: rgba(246, 222, 140, 0.62); /* 노란 테이프 */
+
+  /* 구분 라벨 (연한 배경 / 진한 글자) */
+  --tag-학사-bg: #e1ebfb; --tag-학사-fg: #2a4f8f;
+  --tag-행사-bg: #fde3e7; --tag-행사-fg: #a3344d;
+  --tag-연수-bg: #e2f3df; --tag-연수-fg: #2f6a35;
+  --tag-업무-bg: #fdf0cf; --tag-업무-fg: #85590a;
+
+  /* 미세먼지 등급 */
+  --air-good: #2f7de1;   /* 좋음 파랑 */
+  --air-normal: #2e9b55; /* 보통 초록 */
+  --air-bad: #ec8a1c;    /* 나쁨 주황 */
+  --air-worst: #d93b3b;  /* 매우나쁨 빨강 */
+
+  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 6px 18px rgba(40,50,70,.07);
+  --radius: 6px;
+
+  --font: "Pretendard", -apple-system, "Malgun Gothic", "맑은 고딕", sans-serif;
+  --font-hand: "Gaegu", "Pretendard", cursive;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  background-color: var(--bg);
+  /* 모눈종이: 작은 칸 + 5칸마다 진한 선 */
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px),
+    linear-gradient(rgba(95,140,190,.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(95,140,190,.08) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  -webkit-font-smoothing: antialiased;
+}
+
+[hidden] { display: none !important; }
+
+.hand { font-family: var(--font-hand); font-weight: 700; }
+
+.wrap {
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 18px 28px 40px;
+}
+
+/* ---------- 1줄: 제목 ---------- */
+.top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 26px;
+}
+.today-date {
+  font-size: 3.1rem;
+  line-height: 1;
+  color: var(--accent);
+}
+.today-year { color: var(--muted); font-size: 0.95rem; margin-top: 4px; }
+.title-box { text-align: right; }
+.school-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.updated-at { color: var(--muted); font-size: 0.85rem; min-height: 1.3em; }
+
+/* ---------- 메모지 공통 ---------- */
+.memo {
+  position: relative;
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 22px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;   /* 안쪽 스크롤이 되도록 */
+}
+/* 위쪽 반투명 테이프 */
+.memo::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  width: 96px;
+  height: 24px;
+  margin-left: -48px;
+  background: var(--tape);
+  transform: rotate(-2.5deg);
+  box-shadow: 0 1px 1px rgba(0,0,0,.04);
+  border-left: 1px dashed rgba(0,0,0,.05);
+  border-right: 1px dashed rgba(0,0,0,.05);
+}
+.memo-col .memo:nth-child(2)::before { transform: rotate(2deg); }
+.memo-meal::before { transform: rotate(1.5deg); }
+
+.memo-title {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--accent);
+  padding-bottom: 8px;
+  border-bottom: 2px dotted var(--line);
+  flex: none;
+}
+.memo-body { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 상태 문구 (불러오는 중 / 빈 상태 / 실패) */
+.state {
+  color: var(--muted);
+  padding: 18px 4px;
+  text-align: center;
+}
+.state.loading::before {
+  content: "";
+  display: inline-block;
+  width: 14px; height: 14px;
+  margin-right: 8px;
+  vertical-align: -2px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+.state.error { color: var(--accent-2); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- 2줄: 메모지 배치 (50 / 25 / 25) ---------- */
+.memos {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 26px;
+  /* 화면 높이에 맞춰서 아래 카드가 살짝 보이게 */
+  height: clamp(420px, calc(100vh - 210px), 640px);
+  margin-bottom: 38px;
+}
+.memo-col {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-height: 0;
+}
+.memo-weather { flex: none; }
+.memo-upcoming { flex: 1; }
+
+/* ---------- 오늘 일정 ---------- */
+.events { list-style: none; margin: 0; padding: 0; }
+.event { border-bottom: 1px solid var(--line); }
+.event:last-child { border-bottom: none; }
+.event label {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 4px;
+  cursor: pointer;
+  font-size: 18px;
+}
+.event input[type="checkbox"] {
+  flex: none;
+  width: 22px; height: 22px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.ev-time {
+  flex: none;
+  width: 4.6rem;   /* rem: 글자 크기가 달라도 같은 폭 → '종일'도 줄이 맞아요 */
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.ev-time.allday { color: var(--muted); font-weight: 600; font-size: 0.85em; padding-top: 2px; }
+.ev-body { flex: 1; min-width: 0; }
+.ev-content { font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+.ev-meta { display: block; color: var(--muted); font-size: 0.82em; margin-top: 2px; }
+.event.done .ev-content { text-decoration: line-through; color: var(--muted); font-weight: 500; }
+.event.done .ev-time { color: var(--muted); }
+.event.pending { opacity: .6; }
+
+/* 구분 라벨 */
+.tag {
+  flex: none;
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #eee; color: #555;
+  white-space: nowrap;
+  margin-top: 3px;
+}
+.tag-학사 { background: var(--tag-학사-bg); color: var(--tag-학사-fg); }
+.tag-행사 { background: var(--tag-행사-bg); color: var(--tag-행사-fg); }
+.tag-연수 { background: var(--tag-연수-bg); color: var(--tag-연수-fg); }
+.tag-업무 { background: var(--tag-업무-bg); color: var(--tag-업무-fg); }
+
+/* ---------- 날씨 + 미세먼지 ---------- */
+.weather-now { display: flex; align-items: center; gap: 12px; }
+.weather-icon { font-size: 2.6rem; line-height: 1; }
+.weather-temp { font-size: 2.1rem; font-weight: 800; line-height: 1; }
+.weather-sky { color: var(--muted); font-size: 0.95rem; }
+.weather-sub {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  margin: 10px 0 12px; font-size: 0.95rem;
+}
+.weather-sub b { font-weight: 700; }
+.t-max { color: var(--accent-2); }
+.t-min { color: var(--accent); }
+
+.air { border-top: 1px dashed var(--line); padding-top: 10px; }
+.air-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; }
+.air-name { color: var(--muted); font-size: 0.92rem; }
+.air-val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.air-grade {
+  display: inline-block;
+  min-width: 4.6em;
+  text-align: center;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  background: #aaa;
+}
+.air-grade.g1 { background: var(--air-good); }
+.air-grade.g2 { background: var(--air-normal); }
+.air-grade.g3 { background: var(--air-bad); }
+.air-grade.g4 { background: var(--air-worst); }
+.air-foot { color: var(--muted); font-size: 0.78rem; margin-top: 4px; text-align: right; }
+.sub-error { color: var(--accent-2); font-size: 0.9rem; padding: 6px 0; }
+
+/* ---------- 다가오는 중요 일정 ---------- */
+.upcoming { list-style: none; margin: 0; padding: 0; }
+.up-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.up-item:last-child { border-bottom: none; }
+.dday {
+  flex: none;
+  min-width: 3.4em;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: var(--accent-2);
+  border: 2px solid var(--accent-2);
+  border-radius: 6px;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.dday.soon { background: var(--accent-2); color: #fff; }
+.up-body { flex: 1; min-width: 0; }
+.up-content { font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+.up-date { color: var(--muted); font-size: 0.85rem; }
+
+/* ---------- 급식 ---------- */
+.meal-list { list-style: none; margin: 0; padding: 0; }
+.meal-list li {
+  padding: 6px 2px;
+  font-size: 17px;
+  border-bottom: 1px dashed var(--line);
+}
+.meal-list li:last-child { border-bottom: none; }
+.meal-cal {
+  margin-top: 12px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* ---------- 3줄: 링크 카드 ---------- */
+.link-group { margin-bottom: 30px; }
+.link-group-title {
+  font-family: var(--font-hand);
+  font-weight: 700;
+  font-size: 1.75rem;
+  color: var(--accent);
+  margin: 0 0 12px;
+  line-height: 1.2;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px;
+}
+.card {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  background: var(--paper);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 26px 14px 14px;
+  color: inherit;
+  text-decoration: none;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+/* 오른쪽 위 압정 */
+.card::after {
+  content: "";
+  position: absolute;
+  top: 9px; right: 9px;
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ff9a85, var(--accent-2) 60%, #a83c2a);
+  box-shadow: 0 1px 2px rgba(0,0,0,.25);
+}
+.card:hover, .card:focus-visible {
+  transform: translateY(-2px) rotate(-.3deg);
+  box-shadow: 0 2px 4px rgba(0,0,0,.08), 0 12px 26px rgba(40,50,70,.12);
+  outline: none;
+}
+.card:focus-visible { box-shadow: 0 0 0 3px rgba(47,93,138,.35), var(--shadow); }
+.card-icon { font-size: 1.7rem; line-height: 1.2; flex: none; }
+.card-body { min-width: 0; flex: 1; }
+.card-name { font-weight: 700; word-break: keep-all; overflow-wrap: anywhere; }
+.card-desc { color: var(--muted); font-size: 0.85rem; margin-top: 2px; word-break: keep-all; }
+.card-type {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.card-type.t-sheet { color: #1e7e45; border-color: #bfe3cc; background: #f1faf4; }
+.card-type.t-doc   { color: #2a5fb0; border-color: #c8d9f3; background: #f2f6fd; }
+.card-type.t-app   { color: #7a4bb0; border-color: #dccdf0; background: #f7f2fd; }
+
+/* ---------- PIN 화면 ---------- */
+.pin-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.pin-memo {
+  width: 100%;
+  max-width: 360px;
+  text-align: center;
+  padding: 34px 28px 26px;
+  gap: 12px;
+}
+.pin-title { margin: 0; font-size: 2.4rem; color: var(--accent); line-height: 1.1; }
+.pin-desc { margin: 0; color: var(--muted); }
+.pin-input {
+  font: inherit;
+  font-size: 1.6rem;
+  letter-spacing: .4em;
+  text-align: center;
+  padding: 10px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+}
+.pin-input:focus { border-color: var(--accent); }
+.pin-input::placeholder { letter-spacing: normal; font-size: 1rem; color: #b5b8bd; }
+.pin-remember { color: var(--muted); font-size: .95rem; cursor: pointer; }
+.pin-remember input { accent-color: var(--accent); vertical-align: -2px; }
+.pin-btn {
+  font: inherit;
+  font-weight: 700;
+  font-size: 1.05rem;
+  padding: 11px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+.pin-btn:hover { filter: brightness(1.08); }
+.pin-btn:disabled { opacity: .6; cursor: wait; }
+.pin-error { margin: 0; min-height: 1.4em; color: var(--accent-2); font-size: .92rem; }
+
+/* ---------- 안내 토스트 ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translate(-50%, 20px);
+  background: rgba(38, 41, 46, .92);
+  color: #fff;
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: .95rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s, transform .2s;
+  max-width: calc(100vw - 32px);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- 반응형: 900px 미만이면 세로로 쌓기 ---------- */
+@media (max-width: 899px) {
+  .wrap { padding: 14px 16px 32px; }
+  .top { flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 22px; }
+  .title-box { text-align: left; }
+  .today-date { font-size: 2.4rem; }
+  .memos {
+    grid-template-columns: 1fr;
+    height: auto;
+    gap: 24px;
+  }
+  .memo-col { gap: 24px; }
+  .memo-body { overflow: visible; }
+  .event label { gap: 10px; }
+  .ev-time { width: 3.6rem; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+}
+
+/* 낮은 화면(예: 1366x768)에서는 조금 촘촘하게 */
+@media (min-width: 900px) and (max-height: 800px) {
+  .wrap { padding-top: 12px; }
+  .top { margin-bottom: 20px; }
+  .today-date { font-size: 2.6rem; }
+  .memos { height: calc(100vh - 170px); min-height: 400px; gap: 22px; margin-bottom: 30px; }
+  .memo-col { gap: 22px; }
+  .memo { padding: 18px 18px 14px; }
+}
