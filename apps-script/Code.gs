@@ -11,6 +11,7 @@
  *   ✅ 4단계: 공유 체크(toggleCheck, checks), LockService
  *   ✅ 5단계: 급식(나이스), findSchoolCode()
  *   ✅ 6단계: 날씨(기상청)·미세먼지(에어코리아)
+ *   ✅ 8단계: 달력형 계획 시트 (PLAN_FORMAT=달력) + 주요학사일정 탭 D-day
  */
 
 // ===================== 기본 상수 =====================
@@ -95,7 +96,7 @@ function getDashboard_(settings) {
     today: getToday_()
   };
   // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답 (실패한 칸은 null)
-  var plan = safe_(function () { return readPlan_(settings); }, null);
+  var plan = safe_(function () { return readPlan_(settings, data.today.date); }, null);
   // 체크 상태 읽기가 실패해도 일정은 보이게 (체크는 모두 해제로)
   var checks = safe_(function () { return readChecks_(data.today.date); }, {});
   data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date, checks); }, null) : null;
@@ -247,12 +248,19 @@ function getPlanSheet_(settings) {
   return sh;
 }
 
+/** 설정 PLAN_FORMAT이 '달력'이면 달력형, 아니면 표 형식으로 읽어요. */
+function readPlan_(settings, today) {
+  return isPlanCalendar_(settings)
+    ? readCalendarPlan_(settings, today || getToday_().date)
+    : readTablePlan_(settings);
+}
+
 /**
- * 계획 시트를 읽어서 일정 배열로 만들어요.
+ * 표 형식 계획 시트를 읽어서 일정 배열로 만들어요.
  * - 시작일이 날짜가 아닌 줄(빈 줄, 메모 줄)은 건너뛰기
  * - 종료일이 비거나 시작일보다 앞이면 하루짜리
  */
-function readPlan_(settings) {
+function readTablePlan_(settings) {
   var sh = getPlanSheet_(settings);
   var tz = sh.getParent().getSpreadsheetTimeZone() || TZ;
   var rows = readTable_(sh, true);
@@ -284,8 +292,17 @@ function readPlan_(settings) {
 /** 오늘 일정: 시작일 ≤ 오늘 ≤ 종료일. 시간 없는 건 위로, 나머지는 시간순 */
 function getTodayEvents_(plan, today, checks) {
   checks = checks || {};
-  return plan
-    .filter(function (e) { return e.startDate <= today && today <= e.endDate; })
+  var list = plan.filter(function (e) { return e.startDate <= today && today <= e.endDate; });
+  // 달력형: 주요학사일정(major)과 달력 칸에 같은 일정이 있으면 하나만 (구분 라벨은 주요학사일정 것을 빌려요)
+  var majors = list.filter(function (e) { return e.major; });
+  list = list.filter(function (e) {
+    if (e.major) return true;
+    var m = majors.filter(function (x) { return sameEvent_(x.content, e.content); })[0];
+    if (m) { m.hidden = true; if (!e.category) e.category = m.category; }
+    return true;
+  }).filter(function (e) { return !e.hidden; });
+  majors.forEach(function (m) { delete m.hidden; });
+  return list
     .sort(function (a, b) { return timeSortKey_(a.time) - timeSortKey_(b.time); })
     .map(function (e) {
       return {
@@ -934,6 +951,154 @@ function cleanOldChecks() {
 }
 
 
+// ===================== 달력형 계획 시트 (8단계) =====================
+// 설정 탭: PLAN_FORMAT = 달력, PLAN_SHEET_ID = 계획 시트 주소, MAJOR_TAB = 주요학사일정(기본값)
+//
+// 달력 탭 이름: '12월', '1월' 처럼 '숫자+월'
+// 약속 ① 날짜 칸에는 진짜 날짜 값 (수식 =DATE(...) 도 OK, 표시는 '일'만이어도 됨)
+//      ② 그 날짜 칸 바로 아래 칸에 일정을 한 줄에 하나씩, '-'로 시작 (∘ · • 도 OK)
+// - 날짜 칸 아래로, 다음 날짜 줄이 나오기 전까지(최대 5줄)를 그날 칸으로 봐요
+// - '-' 없이 시작하는 줄: 앞 일정에 이어 붙이기 (첫 줄이면 그 자체로 일정, 예: '성탄절')
+// - 시간: 줄 안의 첫 'HH:MM' (예: '교직원 다모임(15:00~/교무실)' → 15:00)
+// - 구분: 줄 맨 앞 [학사] [행사] [연수] [업무] 를 쓰면 라벨로 (선택)
+// - D-day: MAJOR_TAB(시작일·종료일·내용·구분) 의 모든 줄
+
+var ITEM_BULLET = /^\s*[-−–∘·•◦○▪]\s*/;
+
+function getPlanSpreadsheet_(settings) {
+  var raw = String(settings.PLAN_SHEET_ID || '').trim();
+  if (!raw) return SpreadsheetApp.getActive();
+  var m = raw.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  return SpreadsheetApp.openById(m ? m[1] : raw);
+}
+
+/** 탭 이름 앞뒤 공백까지 봐주며 찾기 */
+function findSheet_(ss, name) {
+  var want = String(name).replace(/\s/g, '');
+  var hit = null;
+  ss.getSheets().forEach(function (sh) {
+    if (!hit && sh.getName().replace(/\s/g, '') === want) hit = sh;
+  });
+  return hit;
+}
+
+function isPlanCalendar_(settings) {
+  return String(settings.PLAN_FORMAT || '').replace(/\s/g, '') === '달력';
+}
+
+/**
+ * 달력형 → 일정 목록 (표 형식과 같은 모양)
+ * 오늘이 들어 있는 달 탭 + (월 경계 주를 위해) 일주일 전·후 날짜의 달 탭을 읽어요.
+ */
+function readCalendarPlan_(settings, today) {
+  var ss = getPlanSpreadsheet_(settings);
+  var tz = ss.getSpreadsheetTimeZone() || TZ;
+  var months = {};
+  [-7, 0, 7].forEach(function (n) { months[+addDaysYmd_(today, n).split('-')[1]] = true; });
+
+  var out = [];
+  var seen = {};   // 같은 날·같은 내용이 두 탭에 있으면 하나만
+  var info = { tabs: [], dateCells: 0 };
+  Object.keys(months).forEach(function (mo) {
+    var sh = findSheet_(ss, mo + '월');
+    if (!sh) return;
+    info.tabs.push(sh.getName());
+    readCalendarSheet_(sh, tz, info).forEach(function (e) {
+      var id = e.startDate + '|' + e.content;
+      if (seen[id]) return;
+      seen[id] = true;
+      out.push(e);
+    });
+  });
+
+  var majorName = String(settings.MAJOR_TAB || '').trim() || '주요학사일정';
+  var major = findSheet_(ss, majorName);
+  if (major) {
+    readTable_(major, true).forEach(function (r) {
+      var start = toYmd_(r['시작일'], tz);
+      var content = String(r['내용'] || '').trim();
+      if (!start || !content) return;
+      var end = toYmd_(r['종료일'], tz);
+      if (!end || end < start) end = start;
+      var time = normalizeTime_(r._display['시간'] || '');
+      out.push({
+        key: makeKey_(start, content, time), startDate: start, endDate: end, time: time,
+        content: content, target: '', category: String(r['구분'] || '').trim(),
+        important: true, owner: '', major: true
+      });
+    });
+  }
+  out._info = { tabs: info.tabs, dateCells: info.dateCells, majorTab: major ? major.getName() : '' };
+  return out;
+}
+
+/** 달력 탭 하나 읽기: 날짜 값이 있는 칸을 찾고, 그 아래 칸의 줄들을 일정으로 */
+function readCalendarSheet_(sh, tz, info) {
+  var range = sh.getDataRange();
+  var values = range.getValues();
+  var display = range.getDisplayValues();
+  var isDate = function (v) { return Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime()); };
+  var rowHasDate = values.map(function (row) { return row.some(isDate); });
+  var out = [];
+
+  for (var r = 0; r < values.length; r++) {
+    if (!rowHasDate[r]) continue;
+    for (var c = 0; c < values[r].length; c++) {
+      if (!isDate(values[r][c])) continue;
+      info.dateCells++;
+      var ymd = Utilities.formatDate(values[r][c], tz, 'yyyy-MM-dd');
+      var lines = [];
+      for (var k = r + 1; k < values.length && k <= r + 5 && !rowHasDate[k]; k++) {
+        String(display[k][c] || '').split(/\r?\n/).forEach(function (l) { lines.push(l); });
+      }
+      parseCellItems_(lines).forEach(function (it) {
+        out.push({
+          key: makeKey_(ymd, it.content, it.time), startDate: ymd, endDate: ymd, time: it.time,
+          content: it.content, target: '', category: it.category, important: false, owner: ''
+        });
+      });
+    }
+  }
+  return out;
+}
+
+/** 한 칸의 줄들 → [{ content, time, category }] */
+function parseCellItems_(lines) {
+  var items = [];
+  lines.forEach(function (raw) {
+    var line = String(raw || '').replace(/\s+$/, '');
+    if (!line.trim()) return;
+    if (ITEM_BULLET.test(line) || !items.length) {
+      items.push(line.replace(ITEM_BULLET, '').trim());
+    } else {
+      items[items.length - 1] += ' ' + line.trim();   // Ctrl+Enter로 끊긴 줄은 앞 일정에 이어 붙이기
+    }
+  });
+  return items.map(function (text) {
+    var category = '';
+    var m = text.match(/^\[(학사|행사|연수|업무|휴일)\]\s*/);
+    if (m) { category = m[1]; text = text.slice(m[0].length); }
+    var t = text.match(/(\d{1,2}):(\d{2})/);
+    var time = t && +t[1] < 24 ? pad2_(+t[1]) + ':' + t[2] : '';
+    return { content: text, time: time, category: category };
+  }).filter(function (it) { return it.content; });
+}
+
+/** 같은 일정인지 비교할 '핵심 글자': 괄호 앞부분, 공백·기호 빼고, 전각 숫자 → 보통 숫자 */
+function coreText_(s) {
+  s = String(s || '');
+  if (s.normalize) s = s.normalize('NFKC');
+  return s.replace(/\(.*$/, '').replace(/^\[[^\]]*\]/, '').replace(/[\s\-−–∘·•◦○▪_]/g, '');
+}
+
+function sameEvent_(a, b) {
+  var x = coreText_(a), y = coreText_(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return Math.min(x.length, y.length) >= 4 && (x.indexOf(y) > -1 || y.indexOf(x) > -1);
+}
+
+
 // ===================== 시트 읽기 도우미 =====================
 
 /**
@@ -994,7 +1159,14 @@ function clearCache() {
 function testPlan() {
   var settings = getSettings_();
   var today = getToday_().date;
-  var plan = readPlan_(settings);
+  if (typeof arguments[0] === 'string') today = arguments[0];   // testPlan('2026-12-17') 처럼 날짜 바꿔 시험
+  var plan = readPlan_(settings, today);
+  if (isPlanCalendar_(settings)) {
+    var info = plan._info || {};
+    console.log('[달력형] 읽은 탭: ' + (info.tabs || []).join(', ') + ' / 날짜 칸 ' + info.dateCells + '개 / 주요 일정 탭: ' + (info.majorTab || '없음'));
+    if (!info.dateCells) console.log("⚠️ 날짜 칸을 못 찾았어요. 탭 이름이 '12월'처럼 '숫자+월'인지, 날짜 칸에 진짜 날짜 값(=DATE 수식 등)이 있는지 확인하세요.");
+    if (!info.majorTab) console.log("⚠️ 주요 일정 탭을 못 찾았어요. 설정 MAJOR_TAB(기본 '주요학사일정')을 확인하세요.");
+  }
   console.log('읽은 일정 ' + plan.length + '개 (오늘: ' + today + ', 계획 시트: ' +
     (settings.PLAN_SHEET_ID ? '외부 시트' : "이 파일의 '" + TAB.TEST_PLAN + "' 탭") + ')');
   console.log('[오늘 일정]\n' + JSON.stringify(getTodayEvents_(plan, today), null, 2));

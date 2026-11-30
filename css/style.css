@@ -25,6 +25,7 @@
   --tag-행사-bg: #ffe2e8; --tag-행사-fg: #a83653;
   --tag-연수-bg: #efe6fd; --tag-연수-fg: #6542a3;
   --tag-업무-bg: #fff0c7; --tag-업무-fg: #85590a;
+  --tag-휴일-bg: #fde0dc; --tag-휴일-fg: #c0392b;
 
   /* 미세먼지 등급 */
   --air-good: #2f7de1;   /* 좋음 파랑 */
@@ -214,6 +215,7 @@ body {
 .tag-행사 { background: var(--tag-행사-bg); color: var(--tag-행사-fg); }
 .tag-연수 { background: var(--tag-연수-bg); color: var(--tag-연수-fg); }
 .tag-업무 { background: var(--tag-업무-bg); color: var(--tag-업무-fg); }
+.tag-휴일 { background: var(--tag-휴일-bg); color: var(--tag-휴일-fg); }
 
 /* ---------- 날씨 + 미세먼지 ---------- */
 .weather-now { display: flex; align-items: center; gap: 12px; }
