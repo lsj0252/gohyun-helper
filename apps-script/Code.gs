@@ -8,7 +8,7 @@
  * 진행 상황
  *   ✅ 2단계: 설정·링크관리 읽기, PIN 확인, dashboard(title·today·links)
  *   ✅ 3단계: 계획 시트 → 오늘 일정, 다가오는 중요 일정(D-day), 가짜 일정 생성(makeTestPlan)
- *   ⬜ 4단계: 공유 체크(toggleCheck, checks)
+ *   ✅ 4단계: 공유 체크(toggleCheck, checks), LockService
  *   ⬜ 5단계: 급식(나이스)
  *   ⬜ 6단계: 날씨(기상청)·미세먼지(에어코리아)
  */
@@ -70,7 +70,11 @@ function route_(req, settings) {
   switch (req.action) {
     case 'dashboard':
       return getDashboard_(settings);
-    // TODO(4단계): case 'checks', case 'toggleCheck'
+    case 'checks':
+      var date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.date || '')) ? String(req.date) : getToday_().date;
+      return { date: date, checks: readChecks_(date) };
+    case 'toggleCheck':
+      return toggleCheck_(req);
     default:
       throw new Error('알 수 없는 action: ' + req.action);
   }
@@ -89,11 +93,13 @@ function getDashboard_(settings) {
   var data = {
     title: settings.SCHOOL_TITLE || '업무 도우미',
     today: getToday_()
-    // TODO(4단계~6단계): 체크 상태, meal, weather, air
+    // TODO(5단계~6단계): meal, weather, air
   };
   // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답 (실패한 칸은 null)
   var plan = safe_(function () { return readPlan_(settings); }, null);
-  data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date); }, null) : null;
+  // 체크 상태 읽기가 실패해도 일정은 보이게 (체크는 모두 해제로)
+  var checks = safe_(function () { return readChecks_(data.today.date); }, {});
+  data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date, checks); }, null) : null;
   data.upcoming = plan ? safe_(function () { return getUpcoming_(plan, data.today.date, settings); }, null) : null;
   data.links = safe_(function () { return getLinks_(); }, null);
   return data;
@@ -274,7 +280,8 @@ function readPlan_(settings) {
 }
 
 /** 오늘 일정: 시작일 ≤ 오늘 ≤ 종료일. 시간 없는 건 위로, 나머지는 시간순 */
-function getTodayEvents_(plan, today) {
+function getTodayEvents_(plan, today, checks) {
+  checks = checks || {};
   return plan
     .filter(function (e) { return e.startDate <= today && today <= e.endDate; })
     .sort(function (a, b) { return timeSortKey_(a.time) - timeSortKey_(b.time); })
@@ -282,7 +289,7 @@ function getTodayEvents_(plan, today) {
       return {
         key: e.key, startDate: e.startDate, endDate: e.endDate, time: e.time,
         content: e.content, target: e.target, category: e.category, owner: e.owner,
-        checked: false // TODO(4단계): 체크기록 탭에서 읽기
+        checked: !!checks[e.key]
       };
     });
 }
@@ -383,6 +390,114 @@ function isTrue_(v) {
   if (v === true) return true;
   var s = String(v === null || v === undefined ? '' : v).trim().toUpperCase();
   return ['TRUE', 'O', 'Y', 'YES', '1', 'V', '✔', '✓', '○', '●', '중요'].indexOf(s) > -1;
+}
+
+
+// ===================== 공유 체크 (체크기록 탭) =====================
+// 한 줄 = 그 날짜의 일정 하나 (날짜 | 키 | 내용 | 체크 | 시각)
+// 누가 체크했는지는 저장하지 않아요 (공동 체크).
+
+var CHECK_HEADERS = ['날짜', '키', '내용', '체크', '시각'];
+
+function getCheckSheet_() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(TAB.CHECKS);
+  if (!sh) {
+    sh = ss.insertSheet(TAB.CHECKS);
+    sh.getRange(1, 1, 1, CHECK_HEADERS.length).setValues([CHECK_HEADERS]).setFontWeight('bold');
+  }
+  return sh;
+}
+
+/** 그 날짜의 체크 상태 { 키: true/false } */
+function readChecks_(date) {
+  var rows = readTable_(getCheckSheet_());
+  var map = {};
+  rows.forEach(function (r) {
+    if (toYmd_(r['날짜']) !== date) return;
+    var key = String(r['키'] || '').trim();
+    if (key) map[key] = isTrue_(r['체크']);
+  });
+  return map;
+}
+
+/**
+ * 체크 바꾸기
+ * - want가 true/false면 그 상태로 맞춰요 (두 사람이 동시에 눌러도 결과가 같게)
+ * - want가 없으면 지금 상태를 뒤집어요 (토글)
+ * - LockService: 동시에 여러 명이 눌러도 한 명씩 차례로 기록
+ */
+function toggleCheck_(req) {
+  var date = String(req.date || '');
+  var key = String(req.key || '');
+  var content = String(req.content || '').slice(0, 200);
+  var want = typeof req.checked === 'boolean' ? req.checked : null;
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('날짜 형식 오류: ' + date);
+  if (!/^[0-9a-f]{16}$/.test(key)) throw new Error('키 형식 오류: ' + key);
+  // 오늘(또는 자정 직후를 위해 어제)만 체크 가능
+  var gap = diffDays_(date, getToday_().date);
+  if (gap < 0 || gap > 1) throw new Error('오늘이 아닌 날짜: ' + date);
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error('잠금 대기 시간 초과');
+  try {
+    var sh = getCheckSheet_();
+    var values = sh.getDataRange().getValues();
+    var headers = values[0].map(function (h) { return String(h || '').trim(); });
+    var col = {};
+    CHECK_HEADERS.forEach(function (h) { col[h] = headers.indexOf(h); });
+    if (CHECK_HEADERS.some(function (h) { return col[h] < 0; })) {
+      throw new Error("'" + TAB.CHECKS + "' 탭 헤더가 달라요. 필요: " + CHECK_HEADERS.join(', '));
+    }
+
+    var now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+    var found = -1;
+    for (var r = 1; r < values.length; r++) {
+      if (String(values[r][col['키']]).trim() === key && toYmd_(values[r][col['날짜']]) === date) { found = r; break; }
+    }
+
+    if (found > 0) {
+      var cur = isTrue_(values[found][col['체크']]);
+      var next = want === null ? !cur : want;
+      sh.getRange(found + 1, col['체크'] + 1).setValue(next);
+      sh.getRange(found + 1, col['시각'] + 1).setNumberFormat('@').setValue(now);
+    } else {
+      var row = [];
+      row[col['날짜']] = date;
+      row[col['키']] = key;
+      row[col['내용']] = content;
+      row[col['체크']] = want === null ? true : want;
+      row[col['시각']] = now;
+      for (var i = 0; i < headers.length; i++) if (row[i] === undefined) row[i] = '';
+      var at = sh.getLastRow() + 1;
+      // 날짜·시각은 글자로 저장 (시트가 날짜로 바꿔서 시간대가 어긋나지 않게)
+      sh.getRange(at, col['날짜'] + 1).setNumberFormat('@');
+      sh.getRange(at, col['시각'] + 1).setNumberFormat('@');
+      sh.getRange(at, 1, 1, headers.length).setValues([row]);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  return { date: date, checks: readChecks_(date) };
+}
+
+/**
+ * ▶ (선택) 오래된 체크 기록 정리: 60일보다 오래된 줄을 지워요.
+ *   기록이 많이 쌓였을 때 가끔 실행하면 돼요.
+ */
+function cleanOldChecks() {
+  var sh = getCheckSheet_();
+  var values = sh.getDataRange().getValues();
+  var dateCol = values[0].map(function (h) { return String(h).trim(); }).indexOf('날짜');
+  var limit = addDaysYmd_(getToday_().date, -60);
+  var removed = 0;
+  for (var r = values.length - 1; r >= 1; r--) {
+    var d = toYmd_(values[r][dateCol]);
+    if (d && d < limit) { sh.deleteRow(r + 1); removed++; }
+  }
+  console.log(removed + '줄을 지웠어요. (' + limit + ' 이전 기록)');
 }
 
 

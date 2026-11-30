@@ -126,7 +126,7 @@
     if (action === 'dashboard') return { ok: true, data: mockDashboard() };
     if (action === 'checks') return { ok: true, data: { date: payload.date, checks: mockChecks } };
     if (action === 'toggleCheck') {
-      mockChecks[payload.key] = !mockChecks[payload.key];
+      mockChecks[payload.key] = typeof payload.checked === 'boolean' ? payload.checked : !mockChecks[payload.key];
       return { ok: true, data: { date: payload.date, checks: mockChecks } };
     }
     return { ok: false, error: 'SERVER', message: '알 수 없는 요청' };
@@ -141,8 +141,9 @@
     demo: DEMO,
     dashboard: function (pin) { return send('dashboard', { pin: pin }); },
     checks: function (pin, date) { return send('checks', { pin: pin, date: date }); },
-    toggleCheck: function (pin, date, key, content) {
-      return send('toggleCheck', { pin: pin, date: date, key: key, content: content });
+    // checked: 바꾸고 싶은 상태(true/false). 동시에 눌러도 결과가 같게 '원하는 상태'를 보내요.
+    toggleCheck: function (pin, date, key, content, checked) {
+      return send('toggleCheck', { pin: pin, date: date, key: key, content: content, checked: checked });
     }
   };
 })();

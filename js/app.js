@@ -6,7 +6,10 @@
   'use strict';
 
   var PIN_KEY = 'gohyun-helper-pin';
-  var state = { pin: '', data: null };
+  var CHECK_MS = 60 * 1000;       // 체크 상태 새로고침: 1분
+  var FULL_MS = 10 * 60 * 1000;   // 전체 새로고침: 10분
+  var state = { pin: '', data: null, busy: false, lastFull: 0, dayTriggered: '' };
+  var timers = [];
 
   // ---------- 작은 도우미 ----------
   var $ = function (id) { return document.getElementById(id); };
@@ -116,8 +119,10 @@
     var want = cb.checked;
     li.classList.toggle('done', want);
     li.classList.add('pending');
-    var res = await window.Api.toggleCheck(state.pin, state.data.today.date, ev.key, ev.content);
+    cb.disabled = true; // 저장 중에는 다시 못 누르게
+    var res = await window.Api.toggleCheck(state.pin, state.data.today.date, ev.key, ev.content, want);
     li.classList.remove('pending');
+    cb.disabled = false;
     if (res && res.ok) {
       var now = !!(res.data.checks || {})[ev.key];
       ev.checked = now;
@@ -279,17 +284,86 @@
     else fn(value);
   }
 
-  async function loadDashboard() {
-    var res = await window.Api.dashboard(state.pin);
-    if (res && res.ok) { renderAll(res.data); return true; }
+  // isRefresh: 자동 새로고침이면 실패해도 지금 화면을 그대로 둬요
+  async function loadDashboard(isRefresh) {
+    if (state.busy) return false;
+    state.busy = true;
+    var res;
+    try { res = await window.Api.dashboard(state.pin); } finally { state.busy = false; }
+    if (res && res.ok) {
+      // 누군가 체크를 저장하는 중이면 화면을 덮어쓰지 않고 다음 차례에
+      if (isRefresh && document.querySelector('.event.pending')) return false;
+      state.lastFull = Date.now();
+      renderAll(res.data);
+      return true;
+    }
     if (res && res.error === 'PIN') { logout(res.message || 'PIN이 맞지 않아요.'); return false; }
-    // 서버 전체 실패: 각 칸에 실패 문구
+    if (isRefresh && state.data) { console.warn('자동 새로고침 실패', res); return false; }
+    // 처음 불러오기 실패: 각 칸에 실패 문구
     ['today-events', 'weather', 'upcoming', 'meal', 'links'].forEach(function (id) {
       fill($(id), stateMsg('error', MSG.fail));
     });
     toast((res && res.message) || MSG.fail);
     return false;
   }
+
+  // ---------- 자동 새로고침 ----------
+  function kstToday() {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }); // 2026-11-30
+  }
+
+  // 1분마다: 체크 상태만 가볍게
+  async function refreshChecks() {
+    if (!state.data || document.hidden || state.busy) return;
+    if (!Array.isArray(state.data.todayEvents) || !state.data.todayEvents.length) return;
+    var date = state.data.today.date;
+    var res = await window.Api.checks(state.pin, date);
+    if (res && res.ok && res.data.date === date) applyChecks(res.data.checks || {});
+    else if (res && res.error === 'PIN') logout('PIN이 바뀌었어요. 다시 입력해 주세요.');
+  }
+
+  // 받은 체크 상태를 화면에 반영 (저장 중인 줄은 건드리지 않기)
+  function applyChecks(map) {
+    var events = (state.data && state.data.todayEvents) || [];
+    document.querySelectorAll('#today-events .event[data-key]').forEach(function (li) {
+      if (li.classList.contains('pending')) return;
+      var key = li.getAttribute('data-key');
+      var v = !!map[key];
+      var cb = li.querySelector('input[type="checkbox"]');
+      if (cb) cb.checked = v;
+      li.classList.toggle('done', v);
+      events.forEach(function (e) { if (e.key === key) e.checked = v; });
+    });
+  }
+
+  // 10분마다 전체, 날짜가 바뀌면(자정) 바로 전체
+  function tick() {
+    if (!state.data || document.hidden) return;
+    var today = kstToday();
+    if (today !== state.data.today.date && state.dayTriggered !== today) {
+      state.dayTriggered = today; // PC 시계가 서버와 달라도 무한 반복하지 않게 한 번만
+      loadDashboard(true);
+      return;
+    }
+    if (Date.now() - state.lastFull >= FULL_MS) loadDashboard(true);
+  }
+
+  function startTimers() {
+    stopTimers();
+    timers.push(setInterval(refreshChecks, CHECK_MS));
+    timers.push(setInterval(tick, 30 * 1000));
+  }
+  function stopTimers() {
+    timers.forEach(clearInterval);
+    timers = [];
+  }
+
+  // 다른 탭을 보다가 돌아오면 바로 최신으로 (숨어 있는 동안은 서버 호출 안 함)
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden || !state.data || !state.pin) return;
+    if (Date.now() - state.lastFull >= FULL_MS || kstToday() !== state.data.today.date) loadDashboard(true);
+    else refreshChecks();
+  });
 
   // ---------- PIN 화면 ----------
   function readPin() { try { return localStorage.getItem(PIN_KEY) || ''; } catch (e) { return ''; } }
@@ -308,6 +382,8 @@
     $('main-screen').hidden = false;
   }
   function logout(msg) {
+    stopTimers();
+    state.data = null;
     clearPin();
     state.pin = '';
     showPin(msg);
@@ -328,7 +404,9 @@
       if ($('pin-remember').checked) savePin(pin); else clearPin();
       $('pin-error').textContent = '';
       showMain();
+      state.lastFull = Date.now();
       renderAll(res.data);
+      startTimers();
     } else if (res && res.error === 'PIN') {
       $('pin-error').textContent = res.message || 'PIN이 맞지 않아요.';
       $('pin-input').select();
@@ -350,7 +428,7 @@
     showMain();
     renderLoading();
     loadDashboard();
-    // TODO(4단계): 1분마다 checks, 10분마다 dashboard, 자정 넘으면 전체 새로고침
+    startTimers();
   }
 
   start();
