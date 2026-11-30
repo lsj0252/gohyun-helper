@@ -341,10 +341,11 @@ body {
 .link-group { margin-bottom: 30px; }
 .link-group-title {
   display: inline-block;
-  font-family: var(--font-hand);
-  font-weight: 700;
-  font-size: 1.75rem;
-  color: var(--accent);
+  font-family: var(--font);     /* 날짜와 같은 Pretendard 굵은 글씨 */
+  font-weight: 800;
+  font-size: 1.45rem;
+  letter-spacing: -0.02em;
+  color: var(--ink);
   margin: 0 0 12px;
   line-height: 1.2;
 }
