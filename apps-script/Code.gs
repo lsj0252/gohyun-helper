@@ -1080,8 +1080,30 @@ function parseCellItems_(lines) {
     if (m) { category = m[1]; text = text.slice(m[0].length); }
     var t = text.match(/(\d{1,2}):(\d{2})/);
     var time = t && +t[1] < 24 ? pad2_(+t[1]) + ':' + t[2] : '';
+    if (time) text = stripTime_(text);
     return { content: text, time: time, category: category };
   }).filter(function (it) { return it.content; });
+}
+
+/**
+ * 시간은 화면 앞쪽에 따로 보이니까 일정 글자에서는 빼요.
+ *   '교직원 다모임(15:00~/교무실/교원)' → '교직원 다모임(교무실/교원)'
+ *   '연수(14:40~16:30/과학실)'          → '연수(~16:30/과학실)'  (끝나는 시간은 남김)
+ * 시간이 두 번 이상 나오면(예: '9:40 2-2반, 10:30 4-6반') 정보가 섞이지 않게 그대로 둬요.
+ */
+function stripTime_(text) {
+  var TIME_EXPR = /(\d{1,2}:\d{2})(\s*~\s*(\d{1,2}:\d{2})?)?/g;
+  var found = text.match(TIME_EXPR) || [];
+  if (found.length !== 1) return text;
+  var out = text.replace(TIME_EXPR, function (all, start, range, end) { return end ? '~' + end : ''; });
+  out = out
+    .replace(/\(\s*[\/,·]+\s*/g, '(')        // '(/교무실' → '(교무실'
+    .replace(/\s*[\/,·]+\s*\)/g, ')')        // '교원/)' → '교원)'
+    .replace(/\(\s*\)/g, '')                  // 빈 괄호
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s\/,·:]+|[\s\/,·:]+$/g, '')
+    .trim();
+  return out || text;
 }
 
 /** 같은 일정인지 비교할 '핵심 글자': 괄호 앞부분, 공백·기호 빼고, 전각 숫자 → 보통 숫자 */
