@@ -10,7 +10,7 @@
  *   ✅ 3단계: 계획 시트 → 오늘 일정, 다가오는 중요 일정(D-day), 가짜 일정 생성(makeTestPlan)
  *   ✅ 4단계: 공유 체크(toggleCheck, checks), LockService
  *   ✅ 5단계: 급식(나이스), findSchoolCode()
- *   ⬜ 6단계: 날씨(기상청)·미세먼지(에어코리아)
+ *   ✅ 6단계: 날씨(기상청)·미세먼지(에어코리아)
  */
 
 // ===================== 기본 상수 =====================
@@ -27,7 +27,7 @@ var TAB = {
 var CATEGORY_ORDER = ['업무 계획', '업무 도구', '편의 자료', '시설 예약', '자주 쓰는 사이트'];
 
 // 캐시 시간(초)
-var CACHE_SEC = { LINKS: 5 * 60, MEAL: 60 * 60 };
+var CACHE_SEC = { LINKS: 5 * 60, MEAL: 60 * 60, WEATHER: 30 * 60, AIR: 30 * 60 };
 
 // PIN 연속 실패 잠금: 10분 동안 전체 실패가 이 횟수를 넘으면 10분간 모든 요청 거절
 // (공개 주소라서 PIN을 마구 대입해 보는 공격을 늦추려는 장치)
@@ -93,7 +93,6 @@ function getDashboard_(settings) {
   var data = {
     title: settings.SCHOOL_TITLE || '업무 도우미',
     today: getToday_()
-    // TODO(6단계): weather, air
   };
   // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답 (실패한 칸은 null)
   var plan = safe_(function () { return readPlan_(settings); }, null);
@@ -102,6 +101,8 @@ function getDashboard_(settings) {
   data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date, checks); }, null) : null;
   data.upcoming = plan ? safe_(function () { return getUpcoming_(plan, data.today.date, settings); }, null) : null;
   data.meal = safe_(function () { return getMeal_(data.today.date); }, { error: true });
+  data.weather = safe_(function () { return getWeather_(settings); }, { error: true });
+  data.air = safe_(function () { return getAir_(settings); }, { error: true });
   data.links = safe_(function () { return getLinks_(); }, null);
   return data;
 }
@@ -529,6 +530,302 @@ function testMeal(date) {
 }
 
 
+// ===================== 날씨 (기상청 단기예보, 공공데이터포털) =====================
+// 스크립트 속성: DATA_GO_KR_KEY (공공데이터포털 인증키, Encoding/Decoding 어느 쪽이든 OK)
+//
+// TODO: 확인 필요 — 주소·파라미터·응답 이름은 공공데이터포털 '기상청_단기예보 ((구)_동네예보) 조회서비스'
+//   활용가이드 기준이에요. 확인 방법: data.go.kr → 마이페이지 → 활용신청 현황 → 해당 API → '미리보기'
+//   또는 편집기에서 testWeather() 실행 후 [원본] 로그 확인.
+//   - 단기예보 getVilageFcst: 하루 8번 발표(02,05,08,11,14,17,20,23시), 발표 10분 뒤부터 제공
+//       TMP 기온, SKY 하늘(1맑음 3구름많음 4흐림), PTY 강수형태(0없음 1비 2비/눈 3눈 4소나기),
+//       POP 강수확률, TMN 최저(06시), TMX 최고(15시)
+//   - 초단기실황 getUltraSrtNcst: 매시 정각 관측, 10~40분 뒤 제공 → 늦으면 한 시간 전 자료로 다시 요청
+//       T1H 현재기온, PTY 강수형태(0없음 1비 2비/눈 3눈 5빗방울 6빗방울눈날림 7눈날림)
+
+var KMA_BASE = 'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/';
+var SKY_NAME = { '1': '맑음', '3': '구름많음', '4': '흐림' };
+var PTY_NAME = { '0': '없음', '1': '비', '2': '비/눈', '3': '눈', '4': '소나기', '5': '빗방울', '6': '빗방울눈날림', '7': '눈날림' };
+var VILAGE_HOURS = [2, 5, 8, 11, 14, 17, 20, 23];
+
+/** 공공데이터포털 인증키: '%'가 들어 있으면 이미 인코딩된 키 → 그대로, 아니면 인코딩 */
+function dataGoKrKey_() {
+  var key = PropertiesService.getScriptProperties().getProperty('DATA_GO_KR_KEY');
+  if (!key) throw new Error("스크립트 속성 'DATA_GO_KR_KEY'가 없어요.");
+  key = key.trim();
+  return key.indexOf('%') > -1 ? key : encodeURIComponent(key);
+}
+
+/** 공공데이터포털 호출 → items 배열 (데이터 없음은 빈 배열) */
+function dataGoKrFetch_(url, params) {
+  var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  var res = UrlFetchApp.fetch(url + '?serviceKey=' + dataGoKrKey_() + '&' + q, { muteHttpExceptions: true });
+  var text = res.getContentText();
+  // 인증키 오류 등은 JSON을 요청해도 XML로 오는 경우가 있어요
+  if (/^\s*</.test(text)) {
+    var msg = (text.match(/<returnAuthMsg>([^<]*)/) || text.match(/<resultMsg>([^<]*)/) || [])[1] || text.slice(0, 120);
+    throw new Error('공공데이터포털 오류: ' + msg);
+  }
+  if (res.getResponseCode() !== 200) throw new Error('공공데이터포털 응답 코드 ' + res.getResponseCode());
+  var json = JSON.parse(text);
+  var header = json.response && json.response.header;
+  if (!header) throw new Error('응답 모양이 예상과 달라요: ' + text.slice(0, 200));
+  if (header.resultCode === '03') return [];                       // NO_DATA
+  if (header.resultCode !== '00') throw new Error('공공데이터포털 오류 ' + header.resultCode + ': ' + header.resultMsg);
+  var items = json.response.body && json.response.body.items;
+  // 기상청은 items.item, 에어코리아는 items 가 바로 배열
+  return (items && (Array.isArray(items) ? items : items.item)) || [];
+}
+
+/** 위경도 → 기상청 격자(nx, ny). 기상청 공식 변환식(LCC) */
+function latLonToGrid_(lat, lon) {
+  var RE = 6371.00877, GRID = 5.0, SLAT1 = 30.0, SLAT2 = 60.0, OLON = 126.0, OLAT = 38.0, XO = 43, YO = 136;
+  var D = Math.PI / 180.0, re = RE / GRID, s1 = SLAT1 * D, s2 = SLAT2 * D, olon = OLON * D, olat = OLAT * D;
+  var sn = Math.log(Math.cos(s1) / Math.cos(s2)) /
+           Math.log(Math.tan(Math.PI * 0.25 + s2 * 0.5) / Math.tan(Math.PI * 0.25 + s1 * 0.5));
+  var sf = Math.pow(Math.tan(Math.PI * 0.25 + s1 * 0.5), sn) * Math.cos(s1) / sn;
+  var ro = re * sf / Math.pow(Math.tan(Math.PI * 0.25 + olat * 0.5), sn);
+  var ra = re * sf / Math.pow(Math.tan(Math.PI * 0.25 + lat * D * 0.5), sn);
+  var theta = lon * D - olon;
+  if (theta > Math.PI) theta -= 2 * Math.PI;
+  if (theta < -Math.PI) theta += 2 * Math.PI;
+  theta *= sn;
+  return { nx: Math.floor(ra * Math.sin(theta) + XO + 0.5), ny: Math.floor(ro - ra * Math.cos(theta) + YO + 0.5) };
+}
+
+function gridFromSettings_(settings) {
+  var lat = parseFloat(settings.LAT), lon = parseFloat(settings.LON);
+  if (!isFinite(lat) || !isFinite(lon)) throw new Error("설정 탭의 LAT, LON이 숫자가 아니에요.");
+  return latLonToGrid_(lat, lon);
+}
+
+/** 한국 시간 Date → { date:'20261130', hour:14, min:5 } */
+function kstParts_(d) {
+  return {
+    date: Utilities.formatDate(d, TZ, 'yyyyMMdd'),
+    hour: +Utilities.formatDate(d, TZ, 'H'),
+    min: +Utilities.formatDate(d, TZ, 'm')
+  };
+}
+
+/**
+ * 단기예보의 '가장 최근 발표 시각' 후보들 (최신 → 이전 순)
+ * 발표 10분 뒤부터 제공 → 14:05라면 14시 발표는 아직, 11시 발표가 최신
+ */
+function vilageBaseCandidates_(now) {
+  var out = [];
+  var t = new Date(now.getTime() - 10 * 60 * 1000);   // 10분 여유
+  for (var i = 0; i < 3; i++) {
+    var p = kstParts_(t);
+    var h = -1;
+    for (var j = VILAGE_HOURS.length - 1; j >= 0; j--) if (VILAGE_HOURS[j] <= p.hour) { h = VILAGE_HOURS[j]; break; }
+    if (h < 0) { // 00:00~02:09 → 어제 23시
+      t = new Date(t.getTime() - (p.hour + 1) * 3600 * 1000);
+      continue;
+    }
+    out.push({ base_date: p.date, base_time: pad2_(h) + '00' });
+    // 다음 후보: 이 발표 시각 1분 전으로 이동
+    t = new Date(t.getTime() - ((p.hour - h) * 60 + p.min + 1) * 60 * 1000);
+  }
+  return out;
+}
+
+/** 초단기실황 발표 시각 후보 (매시 정각, 최신 → 이전 순) */
+function ncstBaseCandidates_(now) {
+  var out = [];
+  for (var i = 0; i < 3; i++) {
+    var p = kstParts_(new Date(now.getTime() - (10 * 60 * 1000) - i * 3600 * 1000));
+    out.push({ base_date: p.date, base_time: pad2_(p.hour) + '00' });
+  }
+  return out;
+}
+
+/** 후보 발표 시각을 차례로 시도해서 자료가 있는 첫 결과 */
+function fetchWithBases_(service, grid, bases, rows) {
+  for (var i = 0; i < bases.length; i++) {
+    var items = dataGoKrFetch_(KMA_BASE + service, {
+      pageNo: 1, numOfRows: rows, dataType: 'JSON',
+      base_date: bases[i].base_date, base_time: bases[i].base_time, nx: grid.nx, ny: grid.ny
+    });
+    if (items.length) return { base: bases[i], items: items };
+  }
+  throw new Error(service + ': 최근 발표 자료가 없어요.');
+}
+
+/**
+ * 오늘 최저·최고: 오늘 02시 발표(없으면 어제 23시 발표)에 오늘 06시 TMN, 15시 TMX가 들어 있어요.
+ * (최신 발표만 보면 오후에는 오늘 최저가 빠져 있어서 따로 가져와요) 날짜별 6시간 캐시.
+ */
+function getTodayMinMax_(grid, today) {
+  var cache = CacheService.getScriptCache();
+  var ck = 'minmax_' + today;
+  var hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+
+  var ymd = today.replace(/-/g, '');
+  var y = addDaysYmd_(today, -1).replace(/-/g, '');
+  var r = fetchWithBases_('getVilageFcst', grid,
+    [{ base_date: ymd, base_time: '0200' }, { base_date: y, base_time: '2300' }], 1000);
+  var out = { min: null, max: null };
+  r.items.forEach(function (it) {
+    if (it.fcstDate !== ymd) return;
+    if (it.category === 'TMN') out.min = Math.round(parseFloat(it.fcstValue));
+    if (it.category === 'TMX') out.max = Math.round(parseFloat(it.fcstValue));
+  });
+  if (out.min !== null && out.max !== null) cache.put(ck, JSON.stringify(out), 6 * 3600);
+  return out;
+}
+
+/**
+ * 날씨 → { temp, sky, pty, max, min, pop, base }
+ * - temp, pty: 초단기실황(지금 관측값)
+ * - sky: 최신 단기예보의 '지금 시각' 예보 (실황에는 하늘 상태가 없어요)
+ * - pop: 최신 단기예보에서 오늘 남은 시간 중 가장 높은 강수확률
+ */
+function getWeather_(settings) {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('weather');
+  if (hit) return JSON.parse(hit);
+
+  var grid = gridFromSettings_(settings);
+  var now = new Date();
+  var nowP = kstParts_(now);
+  var today = getToday_().date;
+  var ymd = today.replace(/-/g, '');
+
+  // 1) 지금 관측값
+  var ncst = fetchWithBases_('getUltraSrtNcst', grid, ncstBaseCandidates_(now), 20);
+  var obs = {};
+  ncst.items.forEach(function (it) { obs[it.category] = it.obsrValue; });
+
+  // 2) 최신 단기예보
+  var fc = fetchWithBases_('getVilageFcst', grid, vilageBaseCandidates_(now), 1000);
+  var byTime = {};   // 'yyyyMMddHH00' → { SKY, PTY, POP, TMP, ... }
+  fc.items.forEach(function (it) {
+    var k = it.fcstDate + it.fcstTime;
+    (byTime[k] = byTime[k] || {})[it.category] = it.fcstValue;
+  });
+  var times = Object.keys(byTime).sort();
+  var nowKey = nowP.date + pad2_(nowP.hour) + '00';
+  var cur = times.filter(function (k) { return k >= nowKey; })[0] || times[times.length - 1];
+  var curF = byTime[cur] || {};
+
+  var pop = 0;
+  times.forEach(function (k) {
+    if (k.slice(0, 8) === ymd && k >= nowKey && byTime[k].POP !== undefined) pop = Math.max(pop, +byTime[k].POP);
+  });
+
+  // 3) 오늘 최저·최고 (최신 예보에 있으면 그걸로, 없으면 02시 발표에서)
+  var mm = { min: null, max: null };
+  fc.items.forEach(function (it) {
+    if (it.fcstDate !== ymd) return;
+    if (it.category === 'TMN') mm.min = Math.round(parseFloat(it.fcstValue));
+    if (it.category === 'TMX') mm.max = Math.round(parseFloat(it.fcstValue));
+  });
+  if (mm.min === null || mm.max === null) {
+    var mm2 = safe_(function () { return getTodayMinMax_(grid, today); }, { min: null, max: null });
+    if (mm.min === null) mm.min = mm2.min;
+    if (mm.max === null) mm.max = mm2.max;
+  }
+
+  var ptyCode = obs.PTY !== undefined ? String(obs.PTY) : String(curF.PTY || '0');
+  var temp = obs.T1H !== undefined ? parseFloat(obs.T1H) : parseFloat(curF.TMP);
+  var result = {
+    temp: isFinite(temp) ? Math.round(temp) : null,
+    sky: SKY_NAME[String(curF.SKY)] || '',
+    pty: PTY_NAME[ptyCode] || '없음',
+    max: mm.max,
+    min: mm.min,
+    pop: pop,
+    base: fc.base.base_date + ' ' + fc.base.base_time
+  };
+  cache.put('weather', JSON.stringify(result), CACHE_SEC.WEATHER);
+  return result;
+}
+
+
+// ===================== 미세먼지 (에어코리아, 공공데이터포털) =====================
+// TODO: 확인 필요 — '한국환경공단_에어코리아_대기오염정보' 활용가이드 기준.
+//   - 측정소별 실시간 getMsrstnAcctoRltmMesureDnsty: stationName, dataTerm=DAILY, ver=1.0(PM2.5 포함)
+//     응답 items: [{ dataTime:'2026-11-30 14:00', pm10Value:'42', pm25Value:'18', ... }] (최신이 앞)
+//     점검 중이면 값이 '-' 로 와요 → 숫자가 있는 가장 최근 값 사용
+//   - 시도별 실시간 getCtprvnRltmMesureDnsty: sidoName=경남 → 측정소 이름 목록 확인용
+
+var AIR_BASE = 'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/';
+
+/** 환경부 기준 등급 */
+function pmGrade_(kind, v) {
+  if (v === null || v === undefined || !isFinite(v)) return '';
+  var cut = kind === 'pm10' ? [30, 80, 150] : [15, 35, 75];
+  if (v <= cut[0]) return '좋음';
+  if (v <= cut[1]) return '보통';
+  if (v <= cut[2]) return '나쁨';
+  return '매우나쁨';
+}
+
+function getAir_(settings) {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('air');
+  if (hit) return JSON.parse(hit);
+
+  var station = String(settings.AIR_STATION || '').trim();
+  if (!station) throw new Error("설정 탭의 AIR_STATION이 비어 있어요.");
+  var items = dataGoKrFetch_(AIR_BASE + 'getMsrstnAcctoRltmMesureDnsty', {
+    returnType: 'json', numOfRows: 24, pageNo: 1, stationName: station, dataTerm: 'DAILY', ver: '1.0'
+  });
+  if (!items.length) throw new Error("측정소 '" + station + "' 자료가 없어요. findAirStation()으로 이름을 확인하세요.");
+
+  var pick = function (field) {
+    for (var i = 0; i < items.length; i++) {
+      var v = parseFloat(items[i][field]);
+      if (isFinite(v)) return { v: Math.round(v), time: items[i].dataTime };
+    }
+    return { v: null, time: '' };
+  };
+  var pm10 = pick('pm10Value'), pm25 = pick('pm25Value');
+  var result = {
+    station: station,
+    pm10: pm10.v, pm25: pm25.v,
+    pm10Grade: pmGrade_('pm10', pm10.v),
+    pm25Grade: pmGrade_('pm25', pm25.v),
+    time: String(pm10.time || pm25.time || '')
+  };
+  cache.put('air', JSON.stringify(result), CACHE_SEC.AIR);
+  return result;
+}
+
+/** ▶ 미세먼지 측정소 이름 확인: 경남 측정소 중 이름에 '남해'가 들어간 곳 */
+function findAirStation() {
+  var items = dataGoKrFetch_(AIR_BASE + 'getCtprvnRltmMesureDnsty', {
+    returnType: 'json', numOfRows: 200, pageNo: 1, sidoName: '경남', ver: '1.0'
+  });
+  var names = items.map(function (it) { return it.stationName; });
+  console.log('경남 측정소 ' + names.length + '곳: ' + names.join(', '));
+  var nh = names.filter(function (n) { return String(n).indexOf('남해') > -1; });
+  console.log(nh.length ? "\n✅ '남해'가 들어간 측정소: " + nh.join(', ') + "\n   → 설정 탭 AIR_STATION에 이 이름을 그대로 넣으세요."
+                        : "\n⚠️ '남해'가 들어간 측정소가 없어요. 위 목록에서 가까운 곳을 골라 주세요.");
+}
+
+/** ▶ 날씨 확인용: 격자, 발표 시각, 정리 결과 */
+function testWeather() {
+  var settings = getSettings_();
+  var grid = gridFromSettings_(settings);
+  var now = new Date();
+  console.log('격자 nx=' + grid.nx + ', ny=' + grid.ny + ' (고현초는 77, 69가 정상)');
+  console.log('단기예보 발표 후보: ' + JSON.stringify(vilageBaseCandidates_(now)));
+  console.log('초단기실황 발표 후보: ' + JSON.stringify(ncstBaseCandidates_(now)));
+  var n = fetchWithBases_('getUltraSrtNcst', grid, ncstBaseCandidates_(now), 20);
+  console.log('[원본] 초단기실황 ' + JSON.stringify(n.base) + '\n' + JSON.stringify(n.items.slice(0, 8)));
+  CacheService.getScriptCache().removeAll(['weather', 'minmax_' + getToday_().date]);
+  console.log('[정리 결과]\n' + JSON.stringify(getWeather_(settings), null, 2));
+}
+
+/** ▶ 미세먼지 확인용 */
+function testAir() {
+  CacheService.getScriptCache().remove('air');
+  console.log(JSON.stringify(getAir_(getSettings_()), null, 2));
+}
+
+
 // ===================== 공유 체크 (체크기록 탭) =====================
 // 한 줄 = 그 날짜의 일정 하나 (날짜 | 키 | 내용 | 체크 | 시각)
 // 누가 체크했는지는 저장하지 않아요 (공동 체크).
@@ -688,7 +985,8 @@ function testDashboard() {
 
 /** ▶ 링크관리 탭을 고친 뒤 바로 반영하고 싶을 때 (원래는 5분 뒤 자동 반영) */
 function clearCache() {
-  CacheService.getScriptCache().removeAll(['links', 'pinFails', 'meal_' + getToday_().date]);
+  var t = getToday_().date;
+  CacheService.getScriptCache().removeAll(['links', 'pinFails', 'meal_' + t, 'weather', 'air', 'minmax_' + t]);
   console.log('캐시를 비웠어요.');
 }
 

@@ -62,6 +62,8 @@ sheet-templates/*.csv   운영 시트 탭 양식
 4. 스크립트 속성에 `NEIS_KEY`, `DATA_GO_KR_KEY` 저장 → `findSchoolCode()` 실행 → `SCHOOL_CODE`, `OFFICE_CODE` 저장
    - 스크립트 속성: Apps Script 왼쪽 ⚙️ 프로젝트 설정 → 맨 아래 **스크립트 속성 추가**
    - `testMeal` 실행 → 로그에서 [원본 응답]과 [정리 결과] 확인 (급식 없는 날은 0건이 정상)
+   - `testWeather` 실행 → 격자 nx=77, ny=69 확인 + 날씨 정리 결과
+   - `findAirStation` 실행 → '남해'가 들어간 측정소 이름을 설정 탭 `AIR_STATION`에 → `testAir`로 확인
 5. 배포 → 새 배포 → 웹앱 (실행: 나, 액세스: 모든 사용자) → URL 복사
 6. `js/config.js`에 URL 붙여넣기 → 커밋 → GitHub Pages 켜기
 7. 코드 수정 후에는 **배포 관리 → 기존 배포 수정(새 버전)** 으로 재배포 (URL 유지)

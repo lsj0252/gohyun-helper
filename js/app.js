@@ -141,13 +141,14 @@
     var p = w.pty || '';
     if (p.indexOf('눈') > -1 && p.indexOf('비') > -1) return '🌨️';
     if (p.indexOf('눈') > -1) return '❄️';
-    if (p.indexOf('소나기') > -1) return '🌦️';
+    if (p.indexOf('소나기') > -1 || p.indexOf('빗방울') > -1) return '🌦️';
     if (p.indexOf('비') > -1) return '🌧️';
     if (w.sky === '맑음') return '☀️';
     if (w.sky === '구름많음') return '⛅';
     if (w.sky === '흐림') return '☁️';
     return '🌡️';
   }
+  function deg(v) { return (v === null || v === undefined || v === '') ? '-' : v + '°'; }
   var GRADE_CLASS = { '좋음': 'g1', '보통': 'g2', '나쁨': 'g3', '매우나쁨': 'g4' };
 
   function renderWeather(w, air) {
@@ -157,17 +158,18 @@
     if (!w || w.error) {
       wrap.appendChild(h('div', { class: 'sub-error', text: '날씨: ' + MSG.fail }));
     } else {
-      var skyText = w.pty && w.pty !== '없음' ? w.pty : w.sky;
+      // 예: '구름많음' 또는 '흐림 · 비'
+      var skyText = w.pty && w.pty !== '없음' ? (w.sky ? w.sky + ' · ' + w.pty : w.pty) : w.sky;
       wrap.appendChild(h('div', { class: 'weather-now' },
         h('span', { class: 'weather-icon', 'aria-hidden': 'true', text: weatherIcon(w) }),
         h('div', null,
-          h('div', { class: 'weather-temp', text: w.temp + '°' }),
+          h('div', { class: 'weather-temp', text: deg(w.temp) }),
           h('div', { class: 'weather-sky', text: skyText })
         )
       ));
       wrap.appendChild(h('div', { class: 'weather-sub' },
-        h('span', null, '최고 ', h('b', { class: 't-max', text: w.max + '°' })),
-        h('span', null, '최저 ', h('b', { class: 't-min', text: w.min + '°' })),
+        h('span', null, '최고 ', h('b', { class: 't-max', text: deg(w.max) })),
+        h('span', null, '최저 ', h('b', { class: 't-min', text: deg(w.min) })),
         h('span', null, '☔ ', h('b', { text: w.pop + '%' }))
       ));
     }
