@@ -227,6 +227,60 @@
     fill(box, wrap);
   }
 
+  // ---------- 이번 주 안내 (가로 띠, 월~금) ----------
+  // w = { start, end, days:[{date, weekday, items:[{heading, text}]}], common:[{heading, text}] } 또는 null
+  function noteList(items) {
+    var box = h('div', { class: 'wk-items' });
+    var last = null;
+    items.forEach(function (it) {
+      if (it.heading && it.heading !== last) box.appendChild(h('div', { class: 'wk-head', text: it.heading }));
+      last = it.heading;
+      box.appendChild(h('div', { class: 'wk-item', text: it.text }));
+    });
+    return box;
+  }
+  // 공통 줄: 소제목별로 묶어서 '칩 + 내용 · 내용'
+  function commonGroups(items) {
+    var groups = [];
+    items.forEach(function (it) {
+      var g = groups[groups.length - 1];
+      if (!g || g.heading !== it.heading) groups.push(g = { heading: it.heading, texts: [] });
+      g.texts.push(it.text);
+    });
+    var box = h('div', { class: 'wk-groups' });
+    groups.forEach(function (g) {
+      box.appendChild(h('div', { class: 'wk-group' },
+        g.heading ? h('span', { class: 'wk-head', text: g.heading }) : null,
+        h('span', { class: 'wk-group-text', text: g.texts.join(' · ') })
+      ));
+    });
+    return box;
+  }
+  function renderWeekNotes(w) {
+    var band = $('week-band');
+    if (!w || !Array.isArray(w.days)) { band.hidden = true; return; }
+    band.hidden = false;
+    $('week-range').textContent = shortDate(w.start) + '~' + shortDate(w.end);
+    var today = state.data && state.data.today ? state.data.today.date : '';
+    var wrap = h('div');
+    if (w.common && w.common.length) {
+      wrap.appendChild(h('div', { class: 'wk-common' },
+        h('span', { class: 'wk-common-label', text: '이번 주 공통' }),
+        commonGroups(w.common)
+      ));
+    }
+    var grid = h('div', { class: 'wk-grid' });
+    w.days.forEach(function (d) {
+      var cls = 'wk-col' + (d.date < today ? ' past' : d.date === today ? ' today' : '');
+      grid.appendChild(h('div', { class: cls },
+        h('h3', null, shortDate(d.date) + '(' + d.weekday + ')', d.date === today ? h('span', { class: 'wk-today', text: '오늘' }) : null),
+        d.items.length ? noteList(d.items) : h('div', { class: 'wk-none', text: '-' })
+      ));
+    });
+    wrap.appendChild(grid);
+    fill($('week-notes'), wrap);
+  }
+
   // ---------- 링크 카드 ----------
   // 주소를 보고 종류 판별
   function linkType(url) {
@@ -278,6 +332,7 @@
     renderWeather(d.weather, d.air);
     renderUpcoming(d.upcoming);
     renderMeal(d.meal);
+    renderWeekNotes(d.weekNotes);
     renderLinks(d.links);
   }
 

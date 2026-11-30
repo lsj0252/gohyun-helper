@@ -303,6 +303,40 @@ body {
   font-size: 0.9rem;
 }
 
+/* ---------- 이번 주 안내 (가로 띠) ---------- */
+.week-band { margin: -12px 0 36px; }
+.week-range { font-weight: 600; color: var(--muted); font-size: .85rem; margin-left: 6px; }
+.wk-common {
+  display: flex; gap: 12px; align-items: flex-start;
+  background: var(--lime-soft); border-radius: 8px;
+  padding: 8px 12px; margin-bottom: 12px;
+}
+.wk-common-label {
+  flex: none; font-weight: 700; font-size: .85rem; color: var(--accent);
+  background: #fff; border-radius: 999px; padding: 1px 10px; margin-top: 1px;
+}
+.wk-common .wk-items { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.wk-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.wk-col {
+  background: #fbfdf8; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; min-height: 72px;
+}
+.wk-col h3 { margin: 0 0 4px; font-size: .92rem; color: var(--accent); display: flex; align-items: center; gap: 6px; }
+.wk-col.past { opacity: .45; }
+.wk-col.today { background: var(--lime-soft); border-color: var(--lime); }
+.wk-today { font-size: .72rem; color: #fff; background: var(--accent); border-radius: 999px; padding: 0 7px; font-weight: 700; }
+.wk-head {
+  display: inline-block; margin: 4px 0 1px;
+  font-size: .75rem; font-weight: 700; color: var(--tag-학사-fg);
+  background: var(--tag-학사-bg); border-radius: 4px; padding: 0 6px;
+}
+.wk-groups { display: flex; flex-wrap: wrap; gap: 4px 22px; flex: 1; min-width: 0; }
+.wk-group { display: flex; align-items: baseline; gap: 6px; font-size: .92rem; word-break: keep-all; overflow-wrap: anywhere; }
+.wk-group .wk-head { margin: 0; flex: none; }
+.wk-item { font-size: .92rem; padding: 2px 0; word-break: keep-all; overflow-wrap: anywhere; }
+.wk-col .wk-item::before { content: "· "; color: var(--muted); }
+.wk-none { color: #b5bdb0; }
+
 /* ---------- 3줄: 링크 카드 ---------- */
 .link-group { margin-bottom: 30px; }
 .link-group-title {
@@ -456,6 +490,11 @@ body {
   .event label { gap: 10px; padding: 12px 4px; }
   .ev-time { width: 3.6rem; }
   .cards { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  .week-band { margin: 0 0 28px; }
+  .wk-grid { grid-template-columns: 1fr; gap: 8px; }
+  .wk-col { min-height: 0; }
+  .wk-common { flex-direction: column; gap: 6px; }
+  .wk-groups { flex-direction: column; gap: 4px; }
 }
 
 /* 900~1199px (작은 노트북·태블릿 가로): 오늘 일정을 위에 넓게, 아래에 두 칸 */

@@ -121,7 +121,28 @@
       todayEvents: todayEvents,
       upcoming: upcoming,
       meal: meal, weather: weather, air: air,
-      links: links
+      links: links,
+      weekNotes: DEMO === 'empty' ? null : mockWeekNotes(t)
+    };
+  }
+
+  // 이번 주 안내 (가짜): 이번 주 월~금, 소제목 예시 포함
+  function mockWeekNotes(t) {
+    var sun = addDays(t, -t.getDay());
+    var day = function (i, items) { var d = addDays(sun, i); return { date: ymd(d), weekday: WEEK[i], items: items }; };
+    return {
+      start: ymd(sun), end: ymd(addDays(sun, 6)),
+      common: [
+        { heading: '행정실', text: '이번 주 시청각실 공사로 사용 금지' },
+        { heading: '교무', text: '다음 주 학사일정 변경 사항 메신저 확인' }
+      ],
+      days: [
+        day(1, [{ heading: '', text: '주간 업무 계획 제출' }]),
+        day(2, [{ heading: '교장·교감', text: '교육지원청 회의 출장(오후)' }, { heading: '', text: '보결: 3학년 5교시' }]),
+        day(3, []),
+        day(4, [{ heading: '', text: '학교운영위원회 자료 제출 마감' }]),
+        day(5, [{ heading: '행정실', text: '물품 신청 마감' }, { heading: '', text: '기초학력 강사 미출근' }])
+      ]
     };
   }
 

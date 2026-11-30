@@ -101,6 +101,8 @@ function getDashboard_(settings) {
   var checks = safe_(function () { return readChecks_(data.today.date); }, {});
   data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date, checks); }, null) : null;
   data.upcoming = plan ? safe_(function () { return getUpcoming_(plan, data.today.date, settings); }, null) : null;
+  // 이번 주 안내: 달력형일 때만 (없으면 null → 화면에서 숨김)
+  data.weekNotes = plan && isPlanCalendar_(settings) ? safe_(function () { return getWeekNotes_(plan, data.today.date); }, null) : null;
   data.meal = safe_(function () { return getMeal_(data.today.date); }, { error: true });
   data.weather = safe_(function () { return getWeather_(settings); }, { error: true });
   data.air = safe_(function () { return getAir_(settings); }, { error: true });
@@ -998,7 +1000,7 @@ function readCalendarPlan_(settings, today) {
 
   var out = [];
   var seen = {};   // 같은 날·같은 내용이 두 탭에 있으면 하나만
-  var info = { tabs: [], dateCells: 0 };
+  var info = { tabs: [], dateCells: 0, weeks: [] };
   Object.keys(months).forEach(function (mo) {
     var sh = findSheet_(ss, mo + '월');
     if (!sh) return;
@@ -1029,6 +1031,7 @@ function readCalendarPlan_(settings, today) {
     });
   }
   out._info = { tabs: info.tabs, dateCells: info.dateCells, majorTab: major ? major.getName() : '' };
+  out._weeks = info.weeks;
   return out;
 }
 
@@ -1043,6 +1046,21 @@ function readCalendarSheet_(sh, tz, info) {
 
   for (var r = 0; r < values.length; r++) {
     if (!rowHasDate[r]) continue;
+    // 이 주의 날짜들 + 첫 날짜 칸 왼쪽 칸들(= 'N주 안내 사항')의 글자
+    var firstCol = -1, weekDates = [];
+    values[r].forEach(function (v, ci) {
+      if (!isDate(v)) return;
+      if (firstCol < 0) firstCol = ci;
+      weekDates.push(Utilities.formatDate(v, tz, 'yyyy-MM-dd'));
+    });
+    var noteLines = [];
+    for (var q = r + 1; q < values.length && q <= r + 5 && !rowHasDate[q]; q++) {
+      for (var cc = 0; cc < firstCol; cc++) {
+        String(display[q][cc] || '').split(/\r?\n/).forEach(function (l) { if (l.trim()) noteLines.push(l); });
+      }
+    }
+    if (info.weeks) info.weeks.push({ dates: weekDates, lines: noteLines });
+
     for (var c = 0; c < values[r].length; c++) {
       if (!isDate(values[r][c])) continue;
       info.dateCells++;
@@ -1104,6 +1122,68 @@ function stripTime_(text) {
     .replace(/^[\s\/,·:]+|[\s\/,·:]+$/g, '')
     .trim();
   return out || text;
+}
+
+
+/**
+ * 이번 주 안내 (달력형만)
+ * → { start, end, days: [{ date, weekday, items:[{heading, text}] }] (월~금), common: [{heading, text}] }
+ *   안내가 하나도 없으면 null
+ * - '[행정실]'처럼 대괄호만 있는 줄 → 작은 제목 (아래 줄들이 속함)
+ * - 줄 맨 앞 날짜 '12/14(월)'는 칸 제목과 겹치니 빼고, 중간에 있는 날짜는 글자 그대로
+ * - 날짜가 없거나 이번 주 평일이 아닌 줄 → common
+ */
+function getWeekNotes_(plan, today) {
+  var weeks = (plan && plan._weeks || []).filter(function (w) { return w.dates.indexOf(today) > -1; });
+  if (!weeks.length) return null;
+  var lines = [], seen = {};
+  weeks.forEach(function (w) {   // 월 경계 주는 두 탭에 있을 수 있어서 합치고 같은 줄은 하나만
+    w.lines.forEach(function (l) { var k = l.trim(); if (!seen[k]) { seen[k] = true; lines.push(l); } });
+  });
+
+  // 이 주의 일요일~토요일
+  var dow = new Date(Date.UTC.apply(null, today.split('-').map(function (n, i) { return i === 1 ? n - 1 : +n; }))).getUTCDay();
+  var sun = addDaysYmd_(today, -dow);
+  var byMd = {};   // '12/14' → 'yyyy-MM-dd'
+  for (var i = 0; i < 7; i++) {
+    var d = addDaysYmd_(sun, i), p = d.split('-');
+    byMd[(+p[1]) + '/' + (+p[2])] = d;
+  }
+  var days = [];
+  for (var j = 1; j <= 5; j++) days.push({ date: addDaysYmd_(sun, j), weekday: WEEKDAYS[j], items: [] });
+  var common = [];
+
+  // 줄 → 항목 (기호로 시작하거나 날짜로 시작하면 새 항목, 아니면 앞 항목에 이어 붙이기)
+  var heading = '', items = [];
+  var DATE_AT = /(\d{1,2})\/(\d{1,2})(\s*\([일월화수목금토]\))?/;
+  lines.forEach(function (raw) {
+    var line = String(raw).trim();
+    var h = line.match(/^\[([^\]]{1,20})\]$/);
+    if (h) { heading = h[1].trim(); return; }
+    var hasBullet = ITEM_BULLET.test(line);
+    var body = line.replace(ITEM_BULLET, '').trim();
+    if (!body) return;
+    var startsWithDate = /^\d{1,2}\/\d{1,2}/.test(body);
+    if (hasBullet || startsWithDate || !items.length || items[items.length - 1].heading !== heading) {
+      items.push({ heading: heading, text: body });
+    } else {
+      items[items.length - 1].text += ' ' + body;
+    }
+  });
+
+  items.forEach(function (it) {
+    var m = it.text.match(DATE_AT);
+    var date = m ? byMd[(+m[1]) + '/' + (+m[2])] : null;
+    var slot = date ? days.filter(function (d) { return d.date === date; })[0] : null;
+    if (!slot) { common.push(it); return; }   // 날짜 없음, 다른 주, 주말
+    var text = it.text;
+    if (m.index === 0) text = text.slice(m[0].length).trim();   // 맨 앞 날짜는 빼기
+    slot.items.push({ heading: it.heading, text: text || it.text });
+  });
+
+  var total = common.length + days.reduce(function (n, d) { return n + d.items.length; }, 0);
+  if (!total) return null;
+  return { start: sun, end: addDaysYmd_(sun, 6), days: days, common: common };
 }
 
 /** 같은 일정인지 비교할 '핵심 글자': 괄호 앞부분, 공백·기호 빼고, 전각 숫자 → 보통 숫자 */
@@ -1193,6 +1273,7 @@ function testPlan() {
     (settings.PLAN_SHEET_ID ? '외부 시트' : "이 파일의 '" + TAB.TEST_PLAN + "' 탭") + ')');
   console.log('[오늘 일정]\n' + JSON.stringify(getTodayEvents_(plan, today), null, 2));
   console.log('[다가오는 중요 일정]\n' + JSON.stringify(getUpcoming_(plan, today, settings), null, 2));
+  if (isPlanCalendar_(settings)) console.log('[이번 주 안내]\n' + JSON.stringify(getWeekNotes_(plan, today), null, 2));
 }
 
 /**
