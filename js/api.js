@@ -12,6 +12,7 @@
   var DEMO = PARAMS.get('demo') || '';
   // ?demo=... 또는 ?mock=1 이면 URL이 있어도 가짜 데이터로 (디자인 확인용)
   var FORCE_MOCK = !!DEMO || PARAMS.get('mock') === '1';
+  var TIMEOUT_MS = 30 * 1000;
   var URL = FORCE_MOCK ? '' : ((window.APP_CONFIG && window.APP_CONFIG.API_URL) || '');
 
   // ----- 진짜 호출 -----
@@ -19,19 +20,27 @@
   // CORS 사전 요청(preflight: 본 요청 전에 "보내도 돼?" 묻는 요청)이 생기지 않아요.
   async function call(action, payload) {
     var body = Object.assign({ action: action }, payload || {});
+    // 30초 안에 답이 없으면 포기 (Apps Script가 가끔 오래 멈춰 있을 때)
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
     var res;
     try {
-      res = await fetch(URL, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
+      res = await fetch(URL, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctrl.signal });
     } catch (e) {
-      return { ok: false, error: 'NETWORK', message: '인터넷 연결을 확인해 주세요.' };
+      clearTimeout(timer);
+      return e && e.name === 'AbortError'
+        ? { ok: false, error: 'NETWORK', message: '서버 응답이 너무 늦어요. 잠시 후 다시 시도해 주세요.' }
+        : { ok: false, error: 'NETWORK', message: '인터넷 연결을 확인해 주세요.' };
     }
+    clearTimeout(timer);
     if (!res.ok) {
       return { ok: false, error: 'SERVER', message: '서버 응답 오류 (' + res.status + ')' };
     }
     try {
       return await res.json();
     } catch (e) {
-      return { ok: false, error: 'SERVER', message: '서버 응답을 읽지 못했어요.' };
+      // JSON이 아닌 페이지(로그인 화면, 오류 페이지)가 왔을 때 → 대부분 배포 설정 문제
+      return { ok: false, error: 'SERVER', message: '서버 응답을 읽지 못했어요. 웹앱 배포의 액세스가 "모든 사용자"인지 확인해 주세요.' };
     }
   }
 

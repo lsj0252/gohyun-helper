@@ -274,16 +274,11 @@
   function renderAll(d) {
     state.data = d;
     renderHeader(d);
-    // 서버가 아직 보내지 않는 항목(undefined)은 '준비 중'으로 표시 (단계별 개발용)
-    soonOr('today-events', d.todayEvents, renderTodayEvents);
-    soonOr('weather', d.weather === undefined && d.air === undefined ? undefined : 1, function () { renderWeather(d.weather, d.air); });
-    soonOr('upcoming', d.upcoming, renderUpcoming);
-    soonOr('meal', d.meal, renderMeal);
+    renderTodayEvents(d.todayEvents);
+    renderWeather(d.weather, d.air);
+    renderUpcoming(d.upcoming);
+    renderMeal(d.meal);
     renderLinks(d.links);
-  }
-  function soonOr(id, value, fn) {
-    if (value === undefined) fill($(id), stateMsg('soon', '🛠️ 다음 단계에서 연결돼요'));
-    else fn(value);
   }
 
   // isRefresh: 자동 새로고침이면 실패해도 지금 화면을 그대로 둬요
