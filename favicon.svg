@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 고현초 업무 도우미 아이콘: 초록 바탕 + 메모지 + 체크 + 압정 -->
+  <rect width="64" height="64" rx="14" fill="#3d8a4a"/>
+  <g transform="rotate(-5 32 34)">
+    <rect x="13" y="13" width="38" height="40" rx="5" fill="#ffffff"/>
+    <path d="M18 13h28a5 5 0 0 1 5 5v4H13v-4a5 5 0 0 1 5-5z" fill="#cdeaa8"/>
+    <path d="M21 37l8 8 15-16" fill="none" stroke="#3d8a4a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <circle cx="47" cy="14" r="5" fill="#f07b5f" stroke="#ffffff" stroke-width="1.5"/>
+</svg>
