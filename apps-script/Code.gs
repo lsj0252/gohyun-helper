@@ -9,7 +9,7 @@
  *   ✅ 2단계: 설정·링크관리 읽기, PIN 확인, dashboard(title·today·links)
  *   ✅ 3단계: 계획 시트 → 오늘 일정, 다가오는 중요 일정(D-day), 가짜 일정 생성(makeTestPlan)
  *   ✅ 4단계: 공유 체크(toggleCheck, checks), LockService
- *   ⬜ 5단계: 급식(나이스)
+ *   ✅ 5단계: 급식(나이스), findSchoolCode()
  *   ⬜ 6단계: 날씨(기상청)·미세먼지(에어코리아)
  */
 
@@ -27,7 +27,7 @@ var TAB = {
 var CATEGORY_ORDER = ['업무 계획', '업무 도구', '편의 자료', '시설 예약', '자주 쓰는 사이트'];
 
 // 캐시 시간(초)
-var CACHE_SEC = { LINKS: 5 * 60 };
+var CACHE_SEC = { LINKS: 5 * 60, MEAL: 60 * 60 };
 
 // PIN 연속 실패 잠금: 10분 동안 전체 실패가 이 횟수를 넘으면 10분간 모든 요청 거절
 // (공개 주소라서 PIN을 마구 대입해 보는 공격을 늦추려는 장치)
@@ -93,7 +93,7 @@ function getDashboard_(settings) {
   var data = {
     title: settings.SCHOOL_TITLE || '업무 도우미',
     today: getToday_()
-    // TODO(5단계~6단계): meal, weather, air
+    // TODO(6단계): weather, air
   };
   // 각 항목은 따로 실패할 수 있게: 하나가 실패해도 나머지는 정상 응답 (실패한 칸은 null)
   var plan = safe_(function () { return readPlan_(settings); }, null);
@@ -101,6 +101,7 @@ function getDashboard_(settings) {
   var checks = safe_(function () { return readChecks_(data.today.date); }, {});
   data.todayEvents = plan ? safe_(function () { return getTodayEvents_(plan, data.today.date, checks); }, null) : null;
   data.upcoming = plan ? safe_(function () { return getUpcoming_(plan, data.today.date, settings); }, null) : null;
+  data.meal = safe_(function () { return getMeal_(data.today.date); }, { error: true });
   data.links = safe_(function () { return getLinks_(); }, null);
   return data;
 }
@@ -393,6 +394,141 @@ function isTrue_(v) {
 }
 
 
+// ===================== 급식 (나이스 교육정보 개방 포털) =====================
+// 스크립트 속성: NEIS_KEY(인증키), OFFICE_CODE(시도교육청 코드), SCHOOL_CODE(학교 코드)
+//
+// TODO: 확인 필요 — 아래 주소·파라미터·응답 이름은 나이스 포털 문서 기준으로 작성했어요.
+//   확인 방법: open.neis.go.kr → 데이터셋 → '급식식단정보' / '학교기본정보' → 'Open API' 탭의
+//   요청인자·출력값 표와 비교, 또는 편집기에서 testMeal() 실행 후 [원본 응답] 로그 확인.
+//   - 공통: https://open.neis.go.kr/hub/{서비스}?KEY=..&Type=json&pIndex=1&pSize=..
+//   - 응답: { 서비스이름: [ {head:[{list_total_count}, {RESULT:{CODE,MESSAGE}}]}, {row:[...]} ] }
+//   - 데이터 없음: { RESULT: { CODE: 'INFO-200', MESSAGE: '해당하는 데이터가 없습니다.' } }
+
+var NEIS_BASE = 'https://open.neis.go.kr/hub/';
+
+/** 나이스 API 호출 → row 배열 (데이터 없으면 빈 배열, 오류면 throw) */
+function neisFetch_(service, params) {
+  var key = PropertiesService.getScriptProperties().getProperty('NEIS_KEY');
+  if (!key) throw new Error("스크립트 속성 'NEIS_KEY'가 없어요.");
+  var q = Object.assign({ KEY: key, Type: 'json', pIndex: 1, pSize: 100 }, params);
+  var url = NEIS_BASE + service + '?' + Object.keys(q).map(function (k) {
+    return k + '=' + encodeURIComponent(q[k]);
+  }).join('&');
+
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('나이스 응답 코드 ' + res.getResponseCode());
+  var json = JSON.parse(res.getContentText());
+
+  // 데이터 없음 / 오류는 맨 위 RESULT로 와요
+  if (json.RESULT) {
+    if (json.RESULT.CODE === 'INFO-200') return [];
+    throw new Error('나이스 오류 ' + json.RESULT.CODE + ': ' + json.RESULT.MESSAGE);
+  }
+  var body = json[service];
+  if (!body) throw new Error('나이스 응답 모양이 예상과 달라요: ' + res.getContentText().slice(0, 200));
+  var head = (body[0] && body[0].head) || [];
+  head.forEach(function (h) {
+    if (h.RESULT && h.RESULT.CODE !== 'INFO-000') throw new Error('나이스 오류 ' + h.RESULT.CODE + ': ' + h.RESULT.MESSAGE);
+  });
+  return (body[1] && body[1].row) || [];
+}
+
+/**
+ * 오늘 급식
+ * → { type:'중식', items:['현미밥', ...], calorie:'642.3 Kcal' } 또는 { empty:true }
+ * 캐시 1시간 (날짜별). 오류는 캐시하지 않아요.
+ */
+function getMeal_(date) {
+  var cache = CacheService.getScriptCache();
+  var ck = 'meal_' + date;
+  var hit = cache.get(ck);
+  if (hit) return JSON.parse(hit);
+
+  var props = PropertiesService.getScriptProperties();
+  var office = props.getProperty('OFFICE_CODE');
+  var school = props.getProperty('SCHOOL_CODE');
+  if (!office || !school) throw new Error("스크립트 속성 'OFFICE_CODE', 'SCHOOL_CODE'가 없어요. findSchoolCode()를 먼저 실행하세요.");
+
+  var rows = neisFetch_('mealServiceDietInfo', {
+    ATPT_OFCDC_SC_CODE: office,
+    SD_SCHUL_CODE: school,
+    MLSV_YMD: date.replace(/-/g, '')       // 20261130
+  });
+
+  var result;
+  if (!rows.length) {
+    result = { empty: true };              // 주말·방학·휴업일
+  } else {
+    // 조식(1)·중식(2)·석식(3)이 있을 수 있어요. 초등은 보통 중식만 → 중식 우선
+    var row = rows.filter(function (r) { return String(r.MMEAL_SC_CODE) === '2'; })[0] || rows[0];
+    var items = parseMenu_(row.DDISH_NM);
+    result = items.length
+      ? { type: String(row.MMEAL_SC_NM || '중식'), items: items, calorie: String(row.CAL_INFO || '').trim() }
+      : { empty: true };
+  }
+  cache.put(ck, JSON.stringify(result), CACHE_SEC.MEAL);
+  return result;
+}
+
+/**
+ * '현미밥<br/>쇠고기미역국 (5.6.16)<br/>깍두기9.13.' → ['현미밥', '쇠고기미역국', '깍두기']
+ * - <br/> 로 나누기
+ * - 알레르기 번호 지우기: 끝의 (5.6.16) 또는 5.6.16.
+ */
+function parseMenu_(s) {
+  return String(s || '')
+    .split(/<br\s*\/?>/i)
+    .map(function (x) {
+      return x
+        .replace(/\s*\(\s*\d{1,2}(?:\s*\.\s*\d{1,2})*\s*\.?\s*\)\s*$/, '') // (5.6.16)
+        .replace(/\s*(?:\d{1,2}\.)+\d{0,2}\s*$/, '')                      // 5.6.16.  /  9.
+        .replace(/\s+/g, ' ')
+        .trim();
+    })
+    .filter(function (x) { return x; });
+}
+
+/**
+ * ▶ 1회용: 고현초등학교 코드 찾기
+ *   '고현초등학교'는 다른 지역(거제 등)에도 있을 수 있어서, 주소에 '남해'가 들어간 학교를 골라요.
+ *   로그에 나온 값을 프로젝트 설정 > 스크립트 속성에 직접 저장하세요.
+ */
+function findSchoolCode() {
+  var rows = neisFetch_('schoolInfo', { SCHUL_NM: '고현초등학교' });
+  console.log('검색 결과 ' + rows.length + '곳');
+  rows.forEach(function (r) {
+    // TODO: 확인 필요 — 주소 필드 이름 ORG_RDNMA(도로명주소)
+    console.log('- ' + r.SCHUL_NM + ' | ' + r.ATPT_OFCDC_SC_NM + ' | ' + r.ORG_RDNMA +
+      ' | OFFICE_CODE=' + r.ATPT_OFCDC_SC_CODE + ', SCHOOL_CODE=' + r.SD_SCHUL_CODE);
+  });
+  var pick = rows.filter(function (r) { return String(r.ORG_RDNMA || '').indexOf('남해') > -1; });
+  if (pick.length === 1) {
+    console.log('\n✅ 남해 고현초를 찾았어요. 스크립트 속성에 아래 두 개를 저장하세요.\n' +
+      '   OFFICE_CODE = ' + pick[0].ATPT_OFCDC_SC_CODE + '\n' +
+      '   SCHOOL_CODE = ' + pick[0].SD_SCHUL_CODE);
+  } else {
+    console.log('\n⚠️ 주소에 "남해"가 들어간 학교가 ' + pick.length + '곳이에요. 위 목록에서 직접 골라 주세요.');
+  }
+}
+
+/**
+ * ▶ 급식 확인용. 날짜를 바꿔서 시험할 수 있어요: testMeal('2026-11-27')
+ *   (편집기 ▶ 버튼으로 실행하면 오늘 날짜로)
+ */
+function testMeal(date) {
+  date = typeof date === 'string' ? date : getToday_().date;
+  var props = PropertiesService.getScriptProperties();
+  var rows = neisFetch_('mealServiceDietInfo', {
+    ATPT_OFCDC_SC_CODE: props.getProperty('OFFICE_CODE'),
+    SD_SCHUL_CODE: props.getProperty('SCHOOL_CODE'),
+    MLSV_YMD: date.replace(/-/g, '')
+  });
+  console.log('[원본 응답] ' + date + ' → ' + rows.length + '건\n' + JSON.stringify(rows, null, 2));
+  CacheService.getScriptCache().remove('meal_' + date);
+  console.log('[정리 결과]\n' + JSON.stringify(getMeal_(date), null, 2));
+}
+
+
 // ===================== 공유 체크 (체크기록 탭) =====================
 // 한 줄 = 그 날짜의 일정 하나 (날짜 | 키 | 내용 | 체크 | 시각)
 // 누가 체크했는지는 저장하지 않아요 (공동 체크).
@@ -552,7 +688,7 @@ function testDashboard() {
 
 /** ▶ 링크관리 탭을 고친 뒤 바로 반영하고 싶을 때 (원래는 5분 뒤 자동 반영) */
 function clearCache() {
-  CacheService.getScriptCache().removeAll(['links', 'pinFails']);
+  CacheService.getScriptCache().removeAll(['links', 'pinFails', 'meal_' + getToday_().date]);
   console.log('캐시를 비웠어요.');
 }
 
