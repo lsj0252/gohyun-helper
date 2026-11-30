@@ -1,0 +1,6 @@
+분류,이름,주소,아이콘,설명,순서,표시
+업무 계획,(예시) 주간·월간 계획,https://docs.google.com/spreadsheets/d/EXAMPLE,🗓️,학사일정 원본,1,TRUE
+업무 도구,(예시) 물품 신청,https://docs.google.com/spreadsheets/d/EXAMPLE2,📦,월말 마감,1,TRUE
+업무 도구,(예시) 출결 도우미,https://script.google.com/macros/s/EXAMPLE/exec,✅,,2,TRUE
+시설 예약,(예시) 강당 예약,https://docs.google.com/spreadsheets/d/EXAMPLE3,🏫,,1,TRUE
+자주 쓰는 사이트,(예시) 숨긴 링크,https://example.com,,표시=FALSE라서 안 보여요,1,FALSE
