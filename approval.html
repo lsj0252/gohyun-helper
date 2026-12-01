@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>결재 경로 · 고현초 업무 도우미</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#3d8a4a">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <style>
+    :root {
+      --bg: #f2f8ea; --grid: rgba(120,175,95,.16); --grid-fine: rgba(120,175,95,.09);
+      --paper: #fff; --ink: #24321f; --muted: #6d7a68; --line: #e6eedf;
+      --accent: #3d8a4a; --lime: #cdeaa8; --lime-soft: #eef8e2;
+      /* 결재권자 색: 담당 · 부장/주무관 · 교감/행정실장 · 교장 */
+      --c0-bg: #eceff1; --c0-fg: #4a5560;
+      --c1-bg: #e2f3df; --c1-fg: #2f6a35;
+      --c2-bg: #e0ecfd; --c2-fg: #2b5598;
+      --c3-bg: #ffe4dc; --c3-fg: #b4432b;
+      --shadow: 0 1px 2px rgba(40,70,30,.06), 0 8px 22px rgba(60,100,40,.08);
+      --font: "Pretendard", -apple-system, "Malgun Gothic", "맑은 고딕", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      font-family: var(--font); font-size: 16px; line-height: 1.55; color: var(--ink);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px),
+        linear-gradient(var(--grid-fine) 1px, transparent 1px), linear-gradient(90deg, var(--grid-fine) 1px, transparent 1px);
+      background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; padding: 22px 28px 60px; }
+    a { color: var(--accent); }
+    .back { display: inline-block; font-size: .92rem; font-weight: 600; text-decoration: none; margin-bottom: 10px; }
+    .back:hover { text-decoration: underline; }
+    header h1 { margin: 0; font-size: 2.2rem; font-weight: 800; letter-spacing: -.02em; }
+    .marker { background: linear-gradient(transparent 58%, var(--lime) 58%, var(--lime) 92%, transparent 92%); padding: 0 4px; }
+    .sub { color: var(--muted); margin-top: 4px; font-size: .95rem; }
+
+    .card { background: var(--paper); border-radius: 10px; box-shadow: var(--shadow); border-top: 6px solid var(--lime); }
+
+    /* 검색·필터 */
+    .tools { position: sticky; top: 0; z-index: 5; margin: 20px 0 22px; padding: 14px 18px; }
+    .search { display: flex; gap: 10px; align-items: center; }
+    .search input {
+      flex: 1; font: inherit; font-size: 1.1rem; padding: 11px 14px 11px 42px;
+      border: 2px solid var(--line); border-radius: 10px; outline: none;
+      background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%236d7a68' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='8.5' cy='8.5' r='6'/%3E%3Cpath d='M13 13l5 5'/%3E%3C/svg%3E") no-repeat 14px center;
+    }
+    .search input:focus { border-color: var(--accent); }
+    .count { color: var(--muted); font-size: .92rem; white-space: nowrap; min-width: 6.5em; text-align: right; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; align-items: center; }
+    .fgroup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .flabel { font-size: .85rem; font-weight: 700; color: var(--muted); margin-right: 2px; }
+    .fbtn {
+      font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer;
+      border: 1.5px solid var(--line); background: #fff; color: var(--ink);
+      border-radius: 999px; padding: 3px 12px;
+    }
+    .fbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .fbtn.c0[aria-pressed="true"] { background: var(--c0-fg); border-color: var(--c0-fg); }
+    .fbtn.c1[aria-pressed="true"] { background: var(--c1-fg); border-color: var(--c1-fg); }
+    .fbtn.c2[aria-pressed="true"] { background: var(--c2-fg); border-color: var(--c2-fg); }
+    .fbtn.c3[aria-pressed="true"] { background: var(--c3-fg); border-color: var(--c3-fg); }
+
+    /* 결재 기준 한눈에 + 규칙 */
+    .guide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 14px; }
+    .crit { padding: 14px 16px; }
+    .crit h3 { margin: 0 0 6px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+    .crit ul { margin: 0; padding-left: 1.1em; color: #3c4a37; font-size: .92rem; }
+    .crit li { margin: 2px 0; word-break: keep-all; }
+    details.rules { padding: 10px 18px; margin-bottom: 30px; }
+    details.rules summary { cursor: pointer; font-weight: 800; color: var(--accent); padding: 4px 0; }
+    .rules dl { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px 14px; margin: 10px 0 6px; font-size: .95rem; }
+    .rules dt { font-weight: 700; }
+    .rules dd { margin: 0; color: #3c4a37; word-break: keep-all; }
+
+    /* 결재권자 칩 */
+    .chip { display: inline-block; font-size: .8rem; font-weight: 700; padding: 1px 9px; border-radius: 999px; white-space: nowrap; }
+    .chip.c0 { background: var(--c0-bg); color: var(--c0-fg); }
+    .chip.c1 { background: var(--c1-bg); color: var(--c1-fg); }
+    .chip.c2 { background: var(--c2-bg); color: var(--c2-fg); }
+    .chip.c3 { background: var(--c3-bg); color: var(--c3-fg); }
+
+    /* 부분·단위업무·항목 */
+    .section { margin-bottom: 34px; }
+    .section > h2 { font-size: 1.55rem; font-weight: 800; margin: 0 0 14px; letter-spacing: -.01em; }
+    .units { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .unit { padding: 12px 16px 10px; }
+    .unit h3 { margin: 0 0 6px; font-size: 1.08rem; font-weight: 800; color: var(--accent); padding-bottom: 6px; border-bottom: 2px dotted var(--line); }
+    .items { list-style: none; margin: 0; padding: 0; }
+    .item { display: flex; gap: 10px; align-items: flex-start; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+    .item:last-child { border-bottom: none; }
+    .item .t { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+    .item.lv1 .t { padding-left: 1.1em; }
+    .item.lv2 .t { padding-left: 2.2em; color: #3c4a37; }
+    .item.head .t { font-weight: 700; }
+    .item .who { flex: none; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 50%; }
+    .note { display: block; font-size: .8rem; color: var(--muted); }
+    .item.hit { background: #fffbe6; }
+    mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; }
+    .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+    footer { color: var(--muted); font-size: .85rem; margin-top: 30px; }
+
+    @media (max-width: 899px) {
+      .wrap { padding: 14px 16px 40px; }
+      header h1 { font-size: 1.7rem; }
+      .guide { grid-template-columns: 1fr 1fr; }
+      .units { grid-template-columns: 1fr; }
+      .rules dl { grid-template-columns: 1fr; }
+      .count { min-width: 0; }
+      .tools { position: static; }
+    }
+    @media (max-width: 479px) { .guide { grid-template-columns: 1fr; } .search { flex-direction: column; align-items: stretch; } .count { text-align: left; } }
+    @media print {
+      body { background: #fff; }
+      .tools, .back { display: none; }
+      .card { box-shadow: none; border: 1px solid #ccc; }
+      .unit { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="./">← 업무 도우미로 돌아가기</a>
+    <header>
+      <h1><span class="marker">결재 경로</span></h1>
+      <div class="sub" id="sub"></div>
+    </header>
+
+    <div class="card tools">
+      <div class="search">
+        <input id="q" type="search" placeholder="업무 이름으로 찾기 (예: 출장, 가정통신문, 방과후, 물품)" autocomplete="off" aria-label="업무 검색">
+        <span class="count" id="count"></span>
+      </div>
+      <div class="filters">
+        <div class="fgroup" id="f-sec"><span class="flabel">부분</span></div>
+        <div class="fgroup" id="f-who"><span class="flabel">결재권자</span></div>
+      </div>
+    </div>
+
+    <section id="guide-wrap" aria-label="결재 기준 한눈에">
+      <div class="guide" id="guide"></div>
+      <details class="card rules" id="rules"><summary>꼭 알아둘 규칙 (제5~9조)</summary><dl></dl></details>
+    </section>
+
+    <main id="list"></main>
+    <footer id="foot"></footer>
+  </div>
+  <script src="js/approval-data.js"></script>
+  <script src="js/approval.js"></script>
+</body>
+</html>
