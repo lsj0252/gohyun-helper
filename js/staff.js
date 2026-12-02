@@ -68,7 +68,21 @@
     $('state').className = 'state';
     $('state').textContent = '불러오는 중…';
     $('pin-form').hidden = true;
-    var res = await window.Api.duties(p);
+    var res;
+    try {
+      // 브라우저가 예전 api.js를 기억하고 있으면 duties가 없어요 → 멈추지 말고 안내
+      if (!window.Api || typeof window.Api.duties !== 'function') {
+        throw new Error('OLD_FILES');
+      }
+      res = await window.Api.duties(p);
+    } catch (e) {
+      console.error(e);
+      $('state').className = 'state err';
+      $('state').textContent = e && e.message === 'OLD_FILES'
+        ? '화면 파일이 예전 것이에요. Ctrl + Shift + R (맥: Cmd + Shift + R)을 눌러 새로 고침해 주세요.'
+        : '화면을 그리다 문제가 생겼어요. 새로 고침(F5)해 주세요.';
+      return;
+    }
     if (res.ok) {
       pin = p;
       if (remember) savePin(p);
@@ -84,7 +98,7 @@
       return;
     }
     $('state').className = 'state err';
-    $('state').textContent = (res.message || '불러오지 못했어요.') + ' 잠시 후 새로 고침해 주세요.';
+    $('state').textContent = res.message || '불러오지 못했어요. 잠시 후 새로 고침(F5)해 주세요.';
   }
 
   $('pin-form').addEventListener('submit', function (e) {
