@@ -179,7 +179,7 @@
         var card = h('article', 'card person');
         deptColor(card, gi);
         var head = h('div', 'p-head');
-        head.appendChild(withMark('p-name', p.name, q));
+        head.appendChild(p.name ? withMark('p-name', p.name, q) : h('span', 'p-name tbd', '성함 미정'));
         if (p.role) head.appendChild(withMark('p-role', p.role, q));
         if (p.title) head.appendChild(h('span', 'p-title', p.title));
         head.appendChild(p.ext ? withMark('p-ext', '☎ ' + p.ext, q) : h('span', 'p-ext none', '내선 없음'));
@@ -227,12 +227,12 @@
       if (state.byNum) {
         r.appendChild(withMark('x', p.ext, q));
         var who = h('span', 'r');
-        who.appendChild(withMark('nm', p.name, q));
+        who.appendChild(p.name ? withMark('nm', p.name, q) : h('span', 'nm tbd', '미정'));
         who.appendChild(document.createTextNode(' · ' + deptName + ' ' + p.role));
         r.appendChild(who);
       } else {
         r.appendChild(withMark('r', p.role, q));
-        r.appendChild(withMark('nm', p.name, q));
+        r.appendChild(p.name ? withMark('nm', p.name, q) : h('span', 'nm tbd', '미정'));
         r.appendChild(withMark('x', p.ext, q));
       }
       return r;

@@ -241,6 +241,7 @@ function getLinks_() {
  * - 업무는 쉼표로 나눠요. 단, 괄호 안 쉼표는 나누지 않아요. 예) 계기교육(독도교육,통일교육 등)
  * - 부서 순서는 시트에 처음 나온 순서, 사람 순서는 '순서' 숫자 → 시트 줄 순서
  * - 머리말은 설정 탭의 DUTY_TITLE
+ * - 성명이 비어 있어도 직(학년)이 있으면 '성함 미정'으로 보여요
  */
 function getDuties_(settings) {
   var cache = CacheService.getScriptCache();
@@ -255,12 +256,13 @@ function getDuties_(settings) {
   rows.forEach(function (r, i) {
     var d = r._display;
     var name = String(d['성명'] || '').trim();
-    if (!name) return;
+    var role = String(d['직(학년)'] || '').trim();
+    if (!name && !role) return;   // 성명만 빈 줄(예: 성함 미정)은 자리 그대로 보여 줘요
     var dept = String(d['부서'] || '').trim() || '기타';
     if (!groups[dept]) { groups[dept] = []; firstSeen.push(dept); }
     var order = Number(r['순서']);
     groups[dept].push({
-      role: String(d['직(학년)'] || '').trim(),
+      role: role,
       ext: String(d['내선'] || '').trim(),
       name: name,
       title: String(d['보직'] || '').trim(),
