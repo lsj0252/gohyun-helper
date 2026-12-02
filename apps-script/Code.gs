@@ -175,6 +175,53 @@ function checkPin_(settings, pin) {
 
 // ===================== 링크관리 탭 =====================
 
+// 시트에서 줄을 정리하는 순서 (화면 표시 순서는 위의 CATEGORY_ORDER)
+var LINK_SHEET_ORDER = ['업무 계획', '업무 도구', '편의 자료', '시설 예약', '자주 쓰는 사이트'];
+
+/** 시트 메뉴 (메뉴는 시트에서 도는 거라 저장만 하면 돼요. 웹앱 재배포 필요 없음) */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('🏫 업무 도우미')
+    .addItem('링크관리 분류별로 정리', 'sortLinks')
+    .addToUi();
+}
+
+/**
+ * 메뉴: 링크관리 탭 줄을 분류(LINK_SHEET_ORDER, 그 외 분류는 뒤에) → 순서 숫자 → 원래 줄 순서로 정렬
+ * 빈 줄은 맨 아래로. 정리 후 링크 캐시를 비워서 대시보드에 바로 반영돼요.
+ */
+function sortLinks() {
+  var ss = SpreadsheetApp.getActive();
+  var sh = ss.getSheetByName(TAB.LINKS);
+  if (!sh || sh.getLastRow() < 3) return;
+  var lastCol = sh.getLastColumn();
+  var head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  var ci = head.indexOf('분류'), ni = head.indexOf('이름'), oi = head.indexOf('순서');
+  if (ci < 0) { ss.toast("1행에 '분류' 머리글이 없어요.", '🏫 링크관리', 6); return; }
+
+  var rng = sh.getRange(2, 1, sh.getLastRow() - 1, lastCol);
+  var vals = rng.getValues(), forms = rng.getFormulas(), notes = rng.getNotes();
+  var seen = [];
+  var rows = vals.map(function (v, i) {
+    var cat = String(v[ci]).trim();
+    var empty = !cat && (ni < 0 || !String(v[ni]).trim());
+    var k = LINK_SHEET_ORDER.indexOf(cat);
+    if (k < 0 && cat) { if (seen.indexOf(cat) < 0) seen.push(cat); k = 100 + seen.indexOf(cat); }
+    var ord = oi < 0 || v[oi] === '' || isNaN(Number(v[oi])) ? 9999 : Number(v[oi]);
+    return { i: i, k: empty ? 9999 : k, ord: ord };
+  });
+  rows.sort(function (a, b) { return a.k - b.k || a.ord - b.ord || a.i - b.i; });
+  if (rows.every(function (r, j) { return r.i === j; })) {
+    ss.toast('이미 분류별로 정리되어 있어요 ✅', '🏫 링크관리', 4);
+    return;
+  }
+  rng.setValues(rows.map(function (r) {
+    return vals[r.i].map(function (v, c) { return forms[r.i][c] || v; });   // 수식은 수식 그대로
+  }));
+  rng.setNotes(rows.map(function (r) { return notes[r.i]; }));
+  CacheService.getScriptCache().remove('links');
+  ss.toast('분류 → 순서대로 정리했어요 ✅ 대시보드에도 바로 반영돼요.', '🏫 링크관리', 5);
+}
+
 /**
  * [{ category, items: [{ name, url, icon, desc }] }]
  * - 표시가 FALSE면 숨김
