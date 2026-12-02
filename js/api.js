@@ -146,6 +146,38 @@
     };
   }
 
+  // 업무분장·내선번호 미리보기 (가짜 이름·번호 — 실제 정보 아님)
+  function mockDuties() {
+    var P = function (role, ext, name, title, tasks, rooms) {
+      return { role: role, ext: ext, name: name, title: title || '', tasks: tasks, rooms: rooms || [] };
+    };
+    return {
+      title: '(미리보기) 교육활동 운영 및 지원 분장표',
+      groups: DEMO === 'empty' ? [] : [
+        { name: '학교장', people: [P('교장', '100', '김교장', '', ['학교 업무 총괄'])] },
+        { name: '교무행정팀', people: [
+          P('교감(팀장)', '102', '이교감', '', ['교무관리', '인사일반', '학부모회', '청렴', '교육활동보호']),
+          P('전담', '123', '박선생', '행복부장', ['학생자치', '과학교육', '영어교육(캠프)', '안전교육'], ['과학실']),
+          P('교무행정원', '106', '최주무', '', ['공문 처리', '홈페이지 관리', 'NEIS 권한관리', '정보공시'], ['휴게실'])
+        ] },
+        { name: '담임', people: [
+          P('1학년', '111', '정선생', '연구부장', ['교육과정', '학생평가', '학교평가(자체,외부)']),
+          P('2학년', '121', '강선생', '', ['인성교육', '상담', '학교폭력'], ['상담실']),
+          P('3학년', '131', '조선생', '', ['생활기록부', '현장체험학습', '방학중 캠프']),
+          P('4학년', '141', '윤선생', '', ['정보교육', '방송', 'NEIS', '동아리'], ['방송실', '컴퓨터실'])
+        ] },
+        { name: '급식소', people: [
+          P('영양교사', '116', '장영양', '', ['급식업무', '수질검사']),
+          P('조리실무사', '', '임조리', '', ['조리업무보조'])
+        ] },
+        { name: '행정실', people: [
+          P('행정실장', '105', '한실장', '', ['일반행정 총괄', '학교회계(예산,결산)', '계약업무']),
+          P('통학버스', '108', '오기사', '', ['통학버스 운행·관리', '현장학습 운행 지원'])
+        ] }
+      ]
+    };
+  }
+
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   async function mock(action, payload) {
@@ -154,6 +186,7 @@
       return { ok: false, error: 'PIN', message: 'PIN이 맞지 않아요. (미리보기 PIN: 0000)' };
     }
     if (action === 'dashboard') return { ok: true, data: mockDashboard() };
+    if (action === 'duties') return { ok: true, data: mockDuties() };
     if (action === 'checks') return { ok: true, data: { date: payload.date, checks: mockChecks } };
     if (action === 'toggleCheck') {
       mockChecks[payload.key] = typeof payload.checked === 'boolean' ? payload.checked : !mockChecks[payload.key];
@@ -171,6 +204,7 @@
     demo: DEMO,
     dashboard: function (pin) { return send('dashboard', { pin: pin }); },
     checks: function (pin, date) { return send('checks', { pin: pin, date: date }); },
+    duties: function (pin) { return send('duties', { pin: pin }); },
     // checked: 바꾸고 싶은 상태(true/false). 동시에 눌러도 결과가 같게 '원하는 상태'를 보내요.
     toggleCheck: function (pin, date, key, content, checked) {
       return send('toggleCheck', { pin: pin, date: date, key: key, content: content, checked: checked });

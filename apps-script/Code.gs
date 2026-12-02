@@ -12,6 +12,7 @@
  *   ✅ 5단계: 급식(나이스), findSchoolCode()
  *   ✅ 6단계: 날씨(기상청)·미세먼지(에어코리아)
  *   ✅ 8단계: 달력형 계획 시트 (PLAN_FORMAT=달력) + 주요학사일정 탭 D-day
+ *   ✅ 추가: 업무분장·내선번호 (duties) — 교직원 실명이 있어서 PIN 뒤에서만 돌려줘요
  */
 
 // ===================== 기본 상수 =====================
@@ -21,14 +22,15 @@ var TAB = {
   SETTINGS: '설정',
   LINKS: '링크관리',
   CHECKS: '체크기록',
-  TEST_PLAN: '테스트계획'
+  TEST_PLAN: '테스트계획',
+  DUTIES: '업무분장'
 };
 
 // 링크 분류 표시 순서 (여기 없는 분류는 뒤에, 시트에 처음 나온 순서대로)
-var CATEGORY_ORDER = ['업무 계획', '업무 도구', '편의 자료', '시설 예약', '자주 쓰는 사이트'];
+var CATEGORY_ORDER = ['업무 계획', '업무 도구', '편의 자료', '자주 쓰는 사이트'];
 
 // 캐시 시간(초)
-var CACHE_SEC = { LINKS: 5 * 60, MEAL: 60 * 60, WEATHER: 30 * 60, AIR: 30 * 60 };
+var CACHE_SEC = { LINKS: 5 * 60, DUTIES: 5 * 60, MEAL: 60 * 60, WEATHER: 30 * 60, AIR: 30 * 60 };
 
 // PIN 연속 실패 잠금: 10분 동안 전체 실패가 이 횟수를 넘으면 10분간 모든 요청 거절
 // (공개 주소라서 PIN을 마구 대입해 보는 공격을 늦추려는 장치)
@@ -76,6 +78,8 @@ function route_(req, settings) {
       return { date: date, checks: readChecks_(date) };
     case 'toggleCheck':
       return toggleCheck_(req);
+    case 'duties':
+      return getDuties_(settings);
     default:
       throw new Error('알 수 없는 action: ' + req.action);
   }
@@ -226,6 +230,84 @@ function getLinks_() {
 
   cache.put('links', JSON.stringify(result), CACHE_SEC.LINKS);
   return result;
+}
+
+
+// ===================== 업무분장·내선번호 =====================
+
+/**
+ * '업무분장' 탭 → 부서별 사람 목록
+ * 헤더: 부서 | 직(학년) | 내선 | 성명 | 보직 | 업무 | 특별실 | 순서
+ * - 업무는 쉼표로 나눠요. 단, 괄호 안 쉼표는 나누지 않아요. 예) 계기교육(독도교육,통일교육 등)
+ * - 부서 순서는 시트에 처음 나온 순서, 사람 순서는 '순서' 숫자 → 시트 줄 순서
+ * - 머리말은 설정 탭의 DUTY_TITLE
+ */
+function getDuties_(settings) {
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get('duties');
+  if (hit) return JSON.parse(hit);
+
+  var sh = SpreadsheetApp.getActive().getSheetByName(TAB.DUTIES);
+  if (!sh) throw new Error("'" + TAB.DUTIES + "' 탭이 없어요.");
+  var rows = readTable_(sh, true);
+
+  var groups = {}, firstSeen = [];
+  rows.forEach(function (r, i) {
+    var d = r._display;
+    var name = String(d['성명'] || '').trim();
+    if (!name) return;
+    var dept = String(d['부서'] || '').trim() || '기타';
+    if (!groups[dept]) { groups[dept] = []; firstSeen.push(dept); }
+    var order = Number(r['순서']);
+    groups[dept].push({
+      role: String(d['직(학년)'] || '').trim(),
+      ext: String(d['내선'] || '').trim(),
+      name: name,
+      title: String(d['보직'] || '').trim(),
+      tasks: splitTop_(d['업무']),
+      rooms: splitTop_(d['특별실']),
+      _order: isFinite(order) && String(r['순서']).trim() !== '' ? order : 9999,
+      _row: i
+    });
+  });
+
+  var result = {
+    title: settings.DUTY_TITLE || '업무분장표',
+    groups: firstSeen.map(function (dept) {
+      return {
+        name: dept,
+        people: groups[dept]
+          .sort(function (a, b) { return (a._order - b._order) || (a._row - b._row); })
+          .map(function (p) { delete p._order; delete p._row; return p; })
+      };
+    })
+  };
+  cache.put('duties', JSON.stringify(result), CACHE_SEC.DUTIES);
+  return result;
+}
+
+/** 쉼표·줄바꿈으로 나누되 괄호 안 쉼표는 그대로 두기 */
+function splitTop_(text) {
+  var s = String(text || ''), out = [], buf = '', depth = 0;
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === '(' || ch === '（') depth++;
+    if ((ch === ')' || ch === '）') && depth > 0) depth--;
+    if ((ch === ',' || ch === '\n') && depth === 0) { if (buf.trim()) out.push(buf.trim()); buf = ''; continue; }
+    buf += ch;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+/** ▶ 업무분장 탭이 잘 읽히는지 로그로 확인 */
+function testDuties() {
+  CacheService.getScriptCache().remove('duties');
+  var data = getDuties_(getSettings_());
+  console.log(data.title);
+  data.groups.forEach(function (g) {
+    console.log('[' + g.name + '] ' + g.people.map(function (p) { return p.role + ' ' + p.name + '(' + (p.ext || '-') + ') 업무 ' + p.tasks.length + '개'; }).join(' / '));
+  });
 }
 
 
@@ -1253,7 +1335,7 @@ function testDashboard() {
 /** ▶ 링크관리 탭을 고친 뒤 바로 반영하고 싶을 때 (원래는 5분 뒤 자동 반영) */
 function clearCache() {
   var t = getToday_().date;
-  CacheService.getScriptCache().removeAll(['links', 'pinFails', 'meal_' + t, 'weather', 'air', 'minmax_' + t]);
+  CacheService.getScriptCache().removeAll(['links', 'duties', 'pinFails', 'meal_' + t, 'weather', 'air', 'minmax_' + t]);
   console.log('캐시를 비웠어요.');
 }
 

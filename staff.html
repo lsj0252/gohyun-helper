@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>업무분장 · 내선번호 · 고현초 업무 도우미</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#3d8a4a">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+  <!--
+    ⚠️ 이 파일에는 교직원 정보가 하나도 없어요.
+    이름·업무·내선번호는 운영 시트 '업무분장' 탭에 있고, PIN이 맞을 때만 Apps Script가 보내 줘요.
+  -->
+  <style>
+    :root {
+      --bg: #f2f8ea; --grid: rgba(120,175,95,.16); --grid-fine: rgba(120,175,95,.09);
+      --paper: #fff; --ink: #24321f; --muted: #6d7a68; --line: #e6eedf;
+      --accent: #3d8a4a; --lime: #cdeaa8; --lime-soft: #eef8e2; --coral: #f07b5f;
+      --shadow: 0 1px 2px rgba(40,70,30,.06), 0 8px 22px rgba(60,100,40,.08);
+      --font: "Pretendard", -apple-system, "Malgun Gothic", "맑은 고딕", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      font-family: var(--font); font-size: 16px; line-height: 1.55; color: var(--ink);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px),
+        linear-gradient(var(--grid-fine) 1px, transparent 1px), linear-gradient(90deg, var(--grid-fine) 1px, transparent 1px);
+      background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    [hidden] { display: none !important; }
+    .wrap { max-width: 1400px; margin: 0 auto; padding: 22px 28px 60px; }
+    a { color: var(--accent); }
+    .back { display: inline-block; font-size: .92rem; font-weight: 600; text-decoration: none; margin-bottom: 10px; }
+    .back:hover { text-decoration: underline; }
+    header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
+    header h1 { margin: 0; font-size: 2.2rem; font-weight: 800; letter-spacing: -.02em; }
+    .marker { background: linear-gradient(transparent 58%, var(--lime) 58%, var(--lime) 92%, transparent 92%); padding: 0 4px; }
+    .sub { color: var(--muted); margin-top: 4px; font-size: .95rem; }
+
+    /* 보기 바꾸기 (업무분장 | 내선번호) */
+    .tabs { display: inline-flex; background: #fff; border-radius: 999px; padding: 4px; box-shadow: var(--shadow); }
+    .tab {
+      font: inherit; font-weight: 700; font-size: 1rem; cursor: pointer; border: 0; background: none;
+      color: var(--muted); padding: 7px 18px; border-radius: 999px; text-decoration: none;
+    }
+    .tab[aria-current="page"] { background: var(--accent); color: #fff; }
+
+    .card { background: var(--paper); border-radius: 10px; box-shadow: var(--shadow); border-top: 6px solid var(--lime); }
+
+    /* 검색·필터 */
+    .tools { position: sticky; top: 0; z-index: 5; margin: 18px 0 22px; padding: 14px 18px; }
+    .search { display: flex; gap: 10px; align-items: center; }
+    .search input {
+      flex: 1; font: inherit; font-size: 1.1rem; padding: 11px 14px 11px 42px;
+      border: 2px solid var(--line); border-radius: 10px; outline: none;
+      background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%236d7a68' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='8.5' cy='8.5' r='6'/%3E%3Cpath d='M13 13l5 5'/%3E%3C/svg%3E") no-repeat 14px center;
+    }
+    .search input:focus { border-color: var(--accent); }
+    .count { color: var(--muted); font-size: .92rem; white-space: nowrap; min-width: 5em; text-align: right; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; align-items: center; }
+    .fbtn {
+      font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer;
+      border: 1.5px solid var(--line); background: #fff; color: var(--ink);
+      border-radius: 999px; padding: 3px 12px;
+    }
+    .fbtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .tool-btn { margin-left: auto; }
+
+    /* ---------- 업무분장 ---------- */
+    .dept { margin-bottom: 30px; }
+    .dept > h2 { font-size: 1.5rem; font-weight: 800; margin: 0 0 12px; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+    .dept > h2 .n { font-size: .9rem; font-weight: 600; color: var(--muted); }
+    .people { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .person { padding: 14px 16px 14px; border-top-color: var(--dc, var(--lime)); }
+    .p-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .p-name { font-size: 1.3rem; font-weight: 800; letter-spacing: -.01em; }
+    .p-role { font-size: .95rem; font-weight: 700; color: var(--dc-ink, var(--accent)); }
+    .p-title { font-size: .78rem; font-weight: 700; color: #fff; background: var(--coral); border-radius: 999px; padding: 1px 9px; }
+    .p-ext {
+      margin-left: auto; font-size: 1.05rem; font-weight: 800; color: var(--ink); background: var(--lime-soft);
+      border: 1.5px solid var(--lime); border-radius: 8px; padding: 1px 10px; white-space: nowrap;
+    }
+    .p-ext.none { color: var(--muted); font-weight: 600; font-size: .85rem; background: none; border-style: dashed; }
+    .tasks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; padding-top: 10px; border-top: 2px dotted var(--line); }
+    .task { font-size: .9rem; background: #f4f7f1; border-radius: 6px; padding: 2px 8px; word-break: keep-all; }
+    .task.hit { background: #ffe58a; font-weight: 700; }
+    .task.dim { opacity: .45; }
+    .no-task { color: var(--muted); font-size: .88rem; }
+    .rooms { margin-top: 8px; font-size: .88rem; color: #3c4a37; }
+    .rooms b { color: var(--muted); font-weight: 700; margin-right: 4px; }
+    mark { background: #ffe58a; color: inherit; border-radius: 2px; padding: 0 1px; }
+
+    /* ---------- 내선번호 ---------- */
+    .phone-grid { columns: 3; column-gap: 16px; }   /* 카드 높이가 달라도 빈틈 없이 */
+    .pg { padding: 12px 16px 8px; border-top-color: var(--dc, var(--lime)); break-inside: avoid; margin-bottom: 16px; }
+    .pg h3 { margin: 0 0 4px; font-size: 1.1rem; font-weight: 800; color: var(--dc-ink, var(--accent)); }
+    .prow { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+    .prow:last-child { border-bottom: 0; }
+    .prow .r { color: #3c4a37; font-size: .95rem; word-break: keep-all; }
+    .prow .nm { font-weight: 700; }
+    .prow .x { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 2.6em; text-align: right; }
+    .prow.hit { background: #fffbe6; }
+    .num-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .num-list .prow { background: #fff; border-radius: 10px; box-shadow: var(--shadow); padding: 10px 14px; border-bottom: 0; grid-template-columns: auto 1fr; }
+    .num-list .prow .x { text-align: left; min-width: 2.4em; }
+
+    .empty, .state { text-align: center; color: var(--muted); padding: 40px 0; }
+    .state.err { color: #b4432b; }
+    footer { color: var(--muted); font-size: .85rem; margin-top: 30px; }
+
+    /* PIN */
+    .pin-card { max-width: 380px; margin: 60px auto; padding: 26px 26px 22px; text-align: center; }
+    .pin-card h2 { margin: 0 0 4px; font-size: 1.4rem; font-weight: 800; }
+    .pin-card p { color: var(--muted); margin: 0 0 16px; font-size: .95rem; }
+    .pin-card input[type=password] { width: 100%; font: inherit; font-size: 1.3rem; text-align: center; letter-spacing: .3em; padding: 10px; border: 2px solid var(--line); border-radius: 10px; outline: none; }
+    .pin-card input[type=password]:focus { border-color: var(--accent); }
+    .pin-card label { display: block; margin: 10px 0; font-size: .9rem; color: var(--muted); }
+    .pin-card button { width: 100%; font: inherit; font-weight: 700; font-size: 1.05rem; padding: 10px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+    .pin-err { color: #b4432b; min-height: 1.4em; margin: 8px 0 0; font-size: .92rem; }
+
+    @media (max-width: 1199px) {
+      .people { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .phone-grid { columns: 2; }
+      .num-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 899px) {
+      .wrap { padding: 14px 16px 40px; }
+      header h1 { font-size: 1.7rem; }
+      .people { grid-template-columns: 1fr; }
+      .phone-grid { columns: 1; }
+      .num-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .tools { position: static; }
+      .count { min-width: 0; }
+    }
+    @media (max-width: 479px) {
+      .search { flex-direction: column; align-items: stretch; } .count { text-align: left; }
+      .num-list { grid-template-columns: 1fr; }
+    }
+    @media print {
+      body { background: #fff; font-size: 12px; }
+      .tools, .back, .tabs { display: none !important; }
+      .wrap { max-width: none; padding: 0; }
+      .card { box-shadow: none; border: 1px solid #ccc; }
+      .person, .pg { break-inside: avoid; }
+      .people { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .phone-grid { columns: 3; column-gap: 8px; }
+      .pg { margin-bottom: 8px; }
+      .prow .x { font-size: 1.1rem; }
+      .prow .r, .prow .nm { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a class="back" href="./">← 업무 도우미로 돌아가기</a>
+    <header>
+      <div>
+        <h1><span class="marker" id="h1">업무분장표</span></h1>
+        <div class="sub" id="sub">&nbsp;</div>
+      </div>
+      <nav class="tabs" aria-label="보기 바꾸기">
+        <a class="tab" id="tab-duty" href="?view=duty">📋 업무분장</a>
+        <a class="tab" id="tab-phone" href="?view=phone">☎️ 내선번호</a>
+      </nav>
+    </header>
+
+    <!-- PIN 입력 (저장된 PIN이 없거나 틀렸을 때만) -->
+    <form id="pin-form" class="card pin-card" autocomplete="off" hidden>
+      <h2>🔒 교직원 전용</h2>
+      <p>업무 도우미 PIN을 입력해 주세요</p>
+      <input id="pin-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="숫자 PIN" aria-label="PIN" required>
+      <label><input id="pin-remember" type="checkbox" checked> 이 PC에서 기억하기</label>
+      <button type="submit">보기</button>
+      <p id="pin-err" class="pin-err" role="alert"></p>
+    </form>
+
+    <div id="content" hidden>
+      <div class="card tools">
+        <div class="search">
+          <input id="q" type="search" autocomplete="off" aria-label="검색">
+          <span class="count" id="count"></span>
+        </div>
+        <div class="filters" id="filters"></div>
+      </div>
+      <main id="list"></main>
+      <footer id="foot"></footer>
+    </div>
+    <div id="state" class="state">불러오는 중…</div>
+  </div>
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/staff.js"></script>
+</body>
+</html>
