@@ -13,6 +13,7 @@
   // ?demo=... 또는 ?mock=1 이면 URL이 있어도 가짜 데이터로 (디자인 확인용)
   var FORCE_MOCK = !!DEMO || PARAMS.get('mock') === '1';
   var TIMEOUT_MS = 30 * 1000;
+  var TIMEOUT_LONG_MS = 90 * 1000;   // 이수증 제출(PDF 올리기)은 더 오래 기다려요
   var URL = FORCE_MOCK ? '' : ((window.APP_CONFIG && window.APP_CONFIG.API_URL) || '');
 
   // ----- 진짜 호출 -----
@@ -22,7 +23,7 @@
     var body = Object.assign({ action: action }, payload || {});
     // 30초 안에 답이 없으면 포기 (Apps Script가 가끔 오래 멈춰 있을 때)
     var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
+    var timer = setTimeout(function () { ctrl.abort(); }, action === 'certSubmit' ? TIMEOUT_LONG_MS : TIMEOUT_MS);
     var res;
     try {
       res = await fetch(URL, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctrl.signal });
@@ -178,6 +179,106 @@
     };
   }
 
+  // ----- 이수증 미리보기 (가짜 이름·번호 — 실제 정보 아님) -----
+  var mockCertState = null;
+  function mockCertInit() {
+    if (mockCertState) return mockCertState;
+    var G = { T: '교원', S: '직원', C: '계약제교직원', V: '교육활동참여자' };
+    var people = [
+      ['○○초등학교', '교장', '김교장', G.T, []], ['○○초등학교', '교감', '이교감', G.T, ['미세먼지담당']],
+      ['○○초등학교', '교사', '홍길동', G.T, ['기초학력담당']], ['○○초등학교', '교사', '박선생', G.T, []],
+      ['○○초등학교', '교사', '이선생(방과후)', G.T, []], ['○○초등학교', '행정실장', '한실장', G.S, ['식품위생']],
+      ['○○초등학교', '주무관', '정주무', G.S, []], ['○○초등학교', '조리실무사', '임조리', G.C, ['현업']],
+      ['○○초등학교', '돌봄전담사', '윤돌봄', G.C, []], ['○○초등학교', '탑승도우미', '오도우미', G.V, []]
+    ].map(function (r) { return { dept: r[0], rank: r[1], name: r[2], group: r[3], tags: r[4] }; });
+    var A = [G.T, G.S, G.C], TS = [G.T, G.S];
+    var T = function (name, groups, tags, need, pkg, kw, note, start, end) {
+      return { name: name, groups: groups, tags: tags || [], need: need, pkg: pkg ? [pkg] : [], keywords: kw.split(', '), note: note || '', start: start || '', end: end || '' };
+    };
+    var trainings = [
+      T('아동학대 신고의무자 교육', A, 0, 1, '아동학대', '아동학대'),
+      T('긴급복지 신고의무자 교육', A, 0, 1, '긴급복지', '긴급복지'),
+      T('장애인식개선 교육', A, 0, 1, '장애인식', '장애인식, 장애인 인식'),
+      T('4대 폭력 예방교육', A, 0, 4, '4대폭력', '4대폭력, 폭력예방교육, 한국양성평등교육', '성희롱·성매매·성폭력·가정폭력 각 1시간'),
+      T('직장 내 괴롭힘 예방교육', A, 0, 1, '직장내괴롭힘', '직장 내 괴롭힘, 직장내괴롭힘'),
+      T('부패방지(청렴) 교육', TS, 0, 2, '부패방지', '청렴, 부패방지'),
+      T('개인정보 보호 교육', TS, 0, 1, '개인정보', '개인정보'),
+      T('정보보안(사이버보안) 교육', TS, 0, 1, '정보보안', '정보보안, 사이버보안'),
+      T('응급처치(심폐소생술) 교육', A, 0, 3, '', '심폐소생술, 응급처치', '대면 연수는 담당자가 인정내역 탭에 직접 입력'),
+      T('학교안전교육 (3년 15시간)', TS, 0, 15, '', '(안전), 안전교육, 학교안전', '7대 영역 중 3개 이상 조건은 담당자 확인', '2024-03-01', '2027-02-28'),
+      T('학교안전교육 (계약제)', [G.C], 0, 4, '', '(안전), 안전교육, 학교안전'),
+      T('학교안전교육 (교육활동참여자)', [G.V], 0, 0, '', '(안전), 안전교육, 학교안전'),
+      T('통일교육', [G.T], 0, 1, '통일교육', '통일교육, 평화통일'),
+      T('학교폭력 예방교육', [G.T], 0, 1, '학교폭력', '학교폭력'),
+      T('교육활동 침해행위 예방교육', [G.T], 0, 1, '교육활동침해', '교육활동 침해, 교육활동침해, 교육활동 보호'),
+      T('감염병 예방교육', A, 0, 1, '감염병예방', '감염병'),
+      T('장애인학대 및 장애인 대상 성범죄 예방교육', A, 0, 1, '장애인학대', '장애인학대'),
+      T('다문화교육', [G.T], 0, 1, '다문화교육', '다문화'),
+      T('성인지교육', A, 0, 1, '성인지', '성인지'),
+      T('기초학력 연수', [G.T], ['기초학력담당'], 15, '', '기초학력'),
+      T('미세먼지 대응교육', [G.T, G.C], ['미세먼지담당'], 1, '', '미세먼지'),
+      T('산업안전보건교육', [G.S, G.C], ['현업'], 12, '', '산업안전'),
+      T('식품위생교육', TS, ['식품위생'], 3, '', '식품위생')
+    ];
+    var credits = [
+      ['김교장', '통일교육', 2, '2026-05-10', '원격통일교육-초중-직무2026-000001', '2026년 초등교원 기본과정', '웹'],
+      ['박선생', '4대 폭력 예방교육', 2, '2026-04-02', '예시연수원-2026-000002', '(4대폭력예방) 예시 과정', '웹'],
+      ['박선생', '학교안전교육 (3년 15시간)', 15, '2025-07-01', '예시연수원-2025-000003', '(안전) 예시 학교 안전교육', '웹'],
+      ['정주무', '응급처치(심폐소생술) 교육', 3, '', '', '심폐소생술 대면 연수', '직접'],
+      ['오도우미', '학교안전교육 (교육활동참여자)', 1, '2026-09-01', '', '탑승 안전교육 (대면)', '직접']
+    ].map(function (r) { return { name: r[0], training: r[1], hours: r[2], date: r[3], no: r[4], course: r[5], src: r[6] }; });
+    mockCertState = { people: people, trainings: trainings, credits: credits, certs: [], rec: 0 };
+    return mockCertState;
+  }
+  // 서버(certCompute_)와 같은 판정
+  function mockCertData() {
+    var st = mockCertInit();
+    var period = { start: '2026-03-01', end: '2027-02-28' };
+    var key = function (s) { return String(s || '').replace(/\s+/g, ''); };
+    var trainings = st.trainings.map(function (t) {
+      return Object.assign({}, t, { start: t.start || period.start, end: t.end || period.end });
+    });
+    var sums = st.people.map(function () { return trainings.map(function () { return { h: 0, n: 0 }; }); });
+    var records = [];
+    st.credits.forEach(function (c) {
+      var pi = st.people.findIndex(function (p) { return key(p.name) === key(c.name); });
+      var ti = trainings.findIndex(function (t) { return key(t.name) === key(c.training); });
+      if (pi < 0 || ti < 0) return;
+      var t = trainings[ti];
+      var counted = !c.date || (c.date >= t.start && c.date <= t.end);
+      records.push({ p: pi, t: ti, h: c.hours, date: c.date, no: c.no, course: c.course, src: c.src, counted: counted });
+      if (counted) { sums[pi][ti].h += c.hours; sums[pi][ti].n++; }
+    });
+    var cells = st.people.map(function (p, pi) {
+      return trainings.map(function (t, ti) {
+        var okG = !t.groups.length || t.groups.indexOf(p.group) > -1;
+        var okT = !t.tags.length || t.tags.some(function (x) { return p.tags.indexOf(x) > -1; });
+        if (!okG || !okT) return { s: 'na' };
+        var x = sums[pi][ti], h = Math.round(x.h * 10) / 10;
+        return { s: t.need <= 0 ? (x.n ? 'done' : 'none') : (h >= t.need ? 'done' : (h > 0 ? 'part' : 'none')), h: h };
+      });
+    });
+    return {
+      year: 2026, period: period,
+      people: st.people.map(function (p) { return { name: p.name, dept: p.dept, rank: p.rank, group: p.group }; }),
+      trainings: trainings, cells: DEMO === 'empty' ? cells.map(function (r) { return r.map(function (c) { return c.s === 'na' ? c : { s: 'none', h: 0 }; }); }) : cells,
+      records: DEMO === 'empty' ? [] : records
+    };
+  }
+  function mockCertSubmit(p) {
+    var st = mockCertInit();
+    if (!p.file || !p.file.data) return { ok: false, error: 'INPUT', message: '이수증 PDF가 없어요.' };
+    var dup = st.certs.some(function (c) { return c.name === p.name && p.number && c.number === p.number; });
+    if (dup) return { ok: false, error: 'INPUT', message: '이미 제출한 이수증이에요 (미리보기).' };
+    if (!p.picks || !p.picks.length) return { ok: false, error: 'INPUT', message: '인정받을 연수를 하나 이상 골라 주세요.' };
+    st.rec++;
+    st.certs.push({ name: p.name, number: p.number });
+    p.picks.forEach(function (x) {
+      st.credits.push({ name: p.name, training: x.name, hours: Number(x.hours) || 0, date: p.date, no: p.number, course: p.course, src: '자동' });
+    });
+    return { ok: true, data: { rec: st.rec, count: p.picks.length, data: mockCertData() } };
+  }
+
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   async function mock(action, payload) {
@@ -187,6 +288,8 @@
     }
     if (action === 'dashboard') return { ok: true, data: mockDashboard() };
     if (action === 'duties') return { ok: true, data: mockDuties() };
+    if (action === 'cert') return DEMO === 'error' ? { ok: false, error: 'SERVER', message: '(미리보기) 서버 오류 예시' } : { ok: true, data: mockCertData() };
+    if (action === 'certSubmit') { await wait(700); return mockCertSubmit(payload); }
     if (action === 'checks') return { ok: true, data: { date: payload.date, checks: mockChecks } };
     if (action === 'toggleCheck') {
       mockChecks[payload.key] = typeof payload.checked === 'boolean' ? payload.checked : !mockChecks[payload.key];
@@ -205,6 +308,9 @@
     dashboard: function (pin) { return send('dashboard', { pin: pin }); },
     checks: function (pin, date) { return send('checks', { pin: pin, date: date }); },
     duties: function (pin) { return send('duties', { pin: pin }); },
+    // 이수증: 명단·연수·이수 판정 / 제출 (PDF는 base64, 이수증 글자 전체는 보내지 않음)
+    cert: function (pin) { return send('cert', { pin: pin }); },
+    certSubmit: function (pin, payload) { return send('certSubmit', Object.assign({ pin: pin }, payload)); },
     // checked: 바꾸고 싶은 상태(true/false). 동시에 눌러도 결과가 같게 '원하는 상태'를 보내요.
     toggleCheck: function (pin, date, key, content, checked) {
       return send('toggleCheck', { pin: pin, date: date, key: key, content: content, checked: checked });

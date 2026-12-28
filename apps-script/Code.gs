@@ -13,6 +13,8 @@
  *   ✅ 6단계: 날씨(기상청)·미세먼지(에어코리아)
  *   ✅ 8단계: 달력형 계획 시트 (PLAN_FORMAT=달력) + 주요학사일정 탭 D-day
  *   ✅ 추가: 업무분장·내선번호 (duties) — 교직원 실명이 있어서 PIN 뒤에서만 돌려줘요
+ *   ✅ 추가: 법정의무연수 이수증 취합 (cert, certSubmit) — 이수증 시트·PDF 폴더 주소는 설정 탭
+ *            CERT_SHEET_ID, CERT_FOLDER_ID 에만 (저장소에 쓰지 않아요)
  */
 
 // ===================== 기본 상수 =====================
@@ -59,7 +61,9 @@ function doPost(e) {
     }
   } catch (err) {
     console.error(err && err.stack || err);
-    out = { ok: false, error: 'SERVER', message: '서버에서 문제가 생겼어요. 잠시 후 다시 시도해 주세요.' };
+    out = err && err.userMessage
+      ? { ok: false, error: 'INPUT', message: err.userMessage }   // 사용자가 고칠 수 있는 문제 (안내 글 그대로)
+      : { ok: false, error: 'SERVER', message: '서버에서 문제가 생겼어요. 잠시 후 다시 시도해 주세요.' };
   }
   return json_(out);
 }
@@ -80,6 +84,10 @@ function route_(req, settings) {
       return toggleCheck_(req);
     case 'duties':
       return getDuties_(settings);
+    case 'cert':
+      return getCertData_(settings);
+    case 'certSubmit':
+      return certSubmit_(req, settings);
     default:
       throw new Error('알 수 없는 action: ' + req.action);
   }
@@ -182,6 +190,8 @@ var LINK_SHEET_ORDER = ['업무 계획', '업무 도구', '편의 자료', '시�
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('🏫 업무 도우미')
     .addItem('링크관리 분류별로 정리', 'sortLinks')
+    .addSeparator()
+    .addItem('📜 이수현황 탭 다시 그리기', 'certRedrawStatus')
     .addToUi();
 }
 
@@ -1365,6 +1375,370 @@ function readTable_(sheet, withDisplay) {
 function isFalse_(v) {
   if (v === false) return true;
   return String(v).trim().toUpperCase() === 'FALSE';
+}
+
+
+// ===================== 이수증 취합 (법정의무연수) =====================
+// 이수증 시트(CERT_SHEET_ID)와 PDF 폴더(CERT_FOLDER_ID)는 운영 시트 '설정' 탭에만 적어요.
+// - 이수증 글자 전체는 받지도 저장하지도 않아요 (생년월일이 있어서). 화면이 뽑아낸 값만 받아요.
+// - PDF 파일 주소는 시트에만 적고 화면에는 돌려주지 않아요 (폴더는 담당자 전용).
+// - 이수 판정은 언제나 '인정내역' 탭으로 다시 계산해요 → 담당자가 줄을 고치거나 지우면 바로 반영.
+
+var CERT_TAB = { PEOPLE: '대상자', TRAININGS: '연수목록', CERTS: '이수증기록', CREDITS: '인정내역', STATUS: '이수현황' };
+var CERT_MAX_BYTES = 10 * 1024 * 1024;   // PDF 10MB까지
+
+/** 사용자가 고칠 수 있는 문제 → 화면에 이 글 그대로 보여줘요 */
+function userError_(msg) {
+  var e = new Error(msg);
+  e.userMessage = msg;
+  return e;
+}
+
+/** 시트·폴더 주소를 통째로 붙여 넣어도 ID만 골라내요 */
+function driveId_(raw) {
+  var s = String(raw || '').trim();
+  var m = s.match(/\/d\/([a-zA-Z0-9_-]+)/) || s.match(/\/folders\/([a-zA-Z0-9_-]+)/) || s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : s;
+}
+
+function getCertBook_(settings) {
+  var id = driveId_(settings.CERT_SHEET_ID);
+  if (!id) throw userError_("이수증 시트가 아직 연결되지 않았어요. (운영 시트 '설정' 탭 CERT_SHEET_ID)");
+  return SpreadsheetApp.openById(id);
+}
+
+function certTab_(ss, name) {
+  var sh = findSheet_(ss, name);
+  if (!sh) throw new Error("이수증 시트에 '" + name + "' 탭이 없어요.");
+  return sh;
+}
+
+/** 학년도: 설정 CERT_YEAR (예: 2026) 또는 오늘 기준 (3월~다음 해 2월) */
+function certPeriod_(settings) {
+  var y = parseInt(settings.CERT_YEAR, 10);
+  if (!(y > 2000)) {
+    var t = getToday_();
+    y = t.month >= 3 ? t.year : t.year - 1;
+  }
+  var n = y + 1;
+  var leap = (n % 4 === 0 && n % 100 !== 0) || n % 400 === 0;
+  return { year: y, start: y + '-03-01', end: n + '-02-' + (leap ? '29' : '28') };
+}
+
+function certSplit_(s) {
+  return String(s === null || s === undefined ? '' : s).split(/[,，、·\/\n]/)
+    .map(function (x) { return x.trim(); }).filter(Boolean);
+}
+function certKey_(s) { return String(s === null || s === undefined ? '' : s).replace(/\s+/g, ''); }
+function certTrue_(v) { return v === true || String(v).trim().toUpperCase() === 'TRUE'; }
+function certNum_(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var n = parseFloat(String(v || '').replace(/[^\d.]/g, ''));
+  return isFinite(n) ? n : 0;
+}
+function certText_(v, max) { return String(v === null || v === undefined ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max || 200); }
+/**
+ * '=' '+' '-' '@' 로 시작하는 글이 수식으로, 숫자·날짜처럼 생긴 번호가 숫자·날짜로 바뀌지 않게 → 앞에 ' 를 붙여 글자로 고정
+ * (보통 이수번호·과정명은 한글이 섞여 있어서 그대로 적혀요)
+ */
+function certCell_(s) {
+  s = String(s || '');
+  return /^[=+\-@]/.test(s) || /^[\d\s.\-\/:]+$/.test(s) ? "'" + s : s;
+}
+
+/** 시트 4개 탭 읽기 */
+function readCert_(ss, settings) {
+  var period = certPeriod_(settings);
+  var people = readTable_(certTab_(ss, CERT_TAB.PEOPLE))
+    .filter(function (r) { return certText_(r['성명']) && !isFalse_(r['재직']); })
+    .map(function (r) {
+      return {
+        name: certText_(r['성명'], 40), dept: certText_(r['소속'], 40), rank: certText_(r['직급'], 40),
+        group: certText_(r['구분'], 20), tags: certSplit_(r['추가 대상'])
+      };
+    });
+  var trainings = readTable_(certTab_(ss, CERT_TAB.TRAININGS))
+    .filter(function (r) { return certText_(r['연수명']) && certTrue_(r['사용']); })
+    .map(function (r) {
+      return {
+        name: certText_(r['연수명'], 80),
+        groups: certSplit_(r['대상 구분']),
+        tags: certSplit_(r['추가 대상']),
+        need: certNum_(r['필요 시간']),
+        start: toYmd_(r['인정 시작']) || period.start,
+        end: toYmd_(r['인정 끝']) || period.end,
+        pkg: certSplit_(r['꾸러미 차시 이름']),
+        keywords: certSplit_(r['인정 키워드']),
+        note: certText_(r['비고'], 200)
+      };
+    });
+  var credits = readTable_(certTab_(ss, CERT_TAB.CREDITS))
+    .filter(function (r) { return certText_(r['성명']) && certText_(r['연수명']); })
+    .map(function (r) {
+      return {
+        name: certText_(r['성명'], 40), training: certText_(r['연수명'], 80), hours: certNum_(r['인정 시간']),
+        date: toYmd_(r['이수일']), no: certText_(r['이수번호'], 120), course: certText_(r['과정명'], 200),
+        rec: certText_(r['기록번호'], 20), src: certText_(r['입력'], 20)
+      };
+    });
+  return { period: period, people: people, trainings: trainings, credits: credits };
+}
+
+/** 이 사람이 이 연수 대상인가: 구분이 맞고, 연수에 '추가 대상'이 있으면 그 표시도 있어야 */
+function certApplies_(p, t) {
+  var g = certKey_(p.group);
+  var okGroup = !t.groups.length || t.groups.some(function (x) { return certKey_(x) === g; });
+  var okTag = !t.tags.length || t.tags.some(function (x) {
+    return p.tags.some(function (y) { return certKey_(y) === certKey_(x); });
+  });
+  return okGroup && okTag;
+}
+
+/** 사람 × 연수 판정: done(이수) / part(시간 부족) / none(아직) / na(해당 없음) */
+function certCompute_(d) {
+  var tIndex = {}, pIndex = {};
+  d.trainings.forEach(function (t, i) { tIndex[certKey_(t.name)] = i; });
+  d.people.forEach(function (p, i) { pIndex[certKey_(p.name)] = i; });
+  var sums = d.people.map(function () { return d.trainings.map(function () { return { h: 0, n: 0 }; }); });
+  var records = [];
+  d.credits.forEach(function (c) {
+    var pi = pIndex[certKey_(c.name)], ti = tIndex[certKey_(c.training)];
+    if (pi === undefined || ti === undefined) return;
+    var t = d.trainings[ti];
+    // 이수일이 비어 있으면(대면 연수 직접 입력 등) 기간 안으로 봐요
+    var counted = !c.date || (c.date >= t.start && c.date <= t.end);
+    records.push({ p: pi, t: ti, h: c.hours, date: c.date, no: c.no, course: c.course, src: c.src, counted: counted });
+    if (counted) { sums[pi][ti].h += c.hours; sums[pi][ti].n++; }
+  });
+  var cells = d.people.map(function (p, pi) {
+    return d.trainings.map(function (t, ti) {
+      if (!certApplies_(p, t)) return { s: 'na' };
+      var x = sums[pi][ti];
+      var h = Math.round(x.h * 10) / 10;
+      var s = t.need <= 0 ? (x.n ? 'done' : 'none') : (h >= t.need ? 'done' : (h > 0 ? 'part' : 'none'));
+      return { s: s, h: h };
+    });
+  });
+  return { cells: cells, records: records };
+}
+
+/** action 'cert': 화면에 필요한 것 전부 (명단·연수·판정·기록) */
+function getCertData_(settings, ss) {
+  ss = ss || getCertBook_(settings);
+  var d = readCert_(ss, settings);
+  var c = certCompute_(d);
+  return {
+    year: d.period.year,
+    period: { start: d.period.start, end: d.period.end },
+    people: d.people.map(function (p) { return { name: p.name, dept: p.dept, rank: p.rank, group: p.group }; }),
+    trainings: d.trainings.map(function (t) {
+      return { name: t.name, need: t.need, groups: t.groups, tags: t.tags, start: t.start, end: t.end, pkg: t.pkg, keywords: t.keywords, note: t.note };
+    }),
+    cells: c.cells,
+    records: c.records
+  };
+}
+
+/** 머리글(1행) 이름에 맞춰 줄 추가 (열 순서가 바뀌어도 OK) */
+function appendByHeader_(sh, objs) {
+  if (!objs.length) return;
+  var lastCol = Math.max(sh.getLastColumn(), 1);
+  var head = sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(function (h) { return String(h).trim(); });
+  var rows = objs.map(function (o) {
+    return head.map(function (h) { return Object.prototype.hasOwnProperty.call(o, h) ? o[h] : ''; });
+  });
+  var start = sh.getLastRow() + 1;
+  sh.getRange(start, 1, rows.length, head.length).setValues(rows);
+  return start;
+}
+
+/**
+ * action 'certSubmit'
+ * req: { name, number, course, date(yyyy-MM-dd), total, issuer, note, picks:[{name, hours}], file:{ data(base64), name } }
+ */
+function certSubmit_(req, settings) {
+  var ss = getCertBook_(settings);
+  var name = certText_(req.name, 40);
+  var number = certText_(req.number, 120);
+  var course = certText_(req.course, 200);
+  var date = certText_(req.date, 10);
+  var note = certText_(req.note, 200);
+  var total = Number(req.total);
+  if (!name) throw userError_('이름을 골라 주세요.');
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw userError_('이수일 형식이 이상해요. (예: 2026-06-25)');
+  if (!isFinite(total) || total < 0 || total > 1000 || req.total === '' || req.total === null) total = '';
+
+  var file = req.file || {};
+  var b64 = String(file.data || '');
+  if (!b64) throw userError_('이수증 PDF가 없어요.');
+  if (b64.length > CERT_MAX_BYTES * 1.4) throw userError_('PDF가 너무 커요. (10MB까지)');
+  var bytes = Utilities.base64Decode(b64);
+  if (bytes.length > CERT_MAX_BYTES) throw userError_('PDF가 너무 커요. (10MB까지)');
+  // 파일 앞 4글자가 '%PDF' 인지 (이름만 .pdf인 다른 파일 막기)
+  if (!(bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) {
+    throw userError_('PDF 파일만 올릴 수 있어요.');
+  }
+
+  var folderId = driveId_(settings.CERT_FOLDER_ID);
+  if (!folderId) throw userError_("PDF 보관 폴더가 아직 연결되지 않았어요. (운영 시트 '설정' 탭 CERT_FOLDER_ID)");
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw userError_('다른 분이 제출하는 중이에요. 잠시 후 다시 눌러 주세요.');
+  var recNo, picks, saved = null;
+  try {
+    var d = readCert_(ss, settings);
+    var person = null;
+    d.people.forEach(function (p) { if (!person && p.name === name) person = p; });
+    if (!person) throw userError_('대상자 명단에 없는 이름이에요. 담당 선생님께 말씀해 주세요.');
+
+    // 인정 연수 확인 (목록에 있는 연수만, 같은 연수는 한 번만)
+    var byKey = {};
+    d.trainings.forEach(function (t) { byKey[certKey_(t.name)] = t; });
+    var seen = {};
+    picks = [];
+    (Array.isArray(req.picks) ? req.picks : []).forEach(function (x) {
+      var t = byKey[certKey_(x && x.name)];
+      if (!t) throw userError_('연수 목록에 없는 연수예요: ' + certText_(x && x.name, 60));
+      var h = Number(x.hours);
+      if (!isFinite(h) || h < 0 || h > 200) throw userError_("'" + t.name + "' 인정 시간이 이상해요.");
+      if (seen[t.name]) return;
+      seen[t.name] = true;
+      picks.push({ t: t, h: Math.round(h * 10) / 10 });
+    });
+    if (!picks.length) throw userError_('인정받을 연수를 하나 이상 골라 주세요.');
+
+    // 같은 이수증을 두 번 내지 않게 (같은 사람 + 같은 이수번호, 번호가 없으면 과정명+이수일)
+    var certSh = certTab_(ss, CERT_TAB.CERTS);
+    var maxRec = 0;
+    readTable_(certSh).forEach(function (r) {
+      maxRec = Math.max(maxRec, certNum_(r['기록번호']));
+      if (certText_(r['성명']) !== name) return;
+      var same = number
+        ? certKey_(r['이수번호']) === certKey_(number)
+        : (certKey_(r['과정명']) === certKey_(course) && toYmd_(r['이수일']) === date);
+      if (same) throw userError_('이미 제출한 이수증이에요 (기록번호 ' + certText_(r['기록번호']) + '). 고칠 점이 있으면 담당 선생님께 말씀해 주세요.');
+    });
+    recNo = maxRec + 1;
+
+    // PDF 저장 (담당자 전용 폴더)
+    var safeName = (recNo + '_' + name + '_' + (course || '이수증')).replace(/[\\\/:*?"<>|\n\r\t]/g, ' ').slice(0, 90) + '.pdf';
+    saved = DriveApp.getFolderById(folderId).createFile(Utilities.newBlob(bytes, 'application/pdf', safeName));
+
+    var now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm:ss');
+    var summary = picks.map(function (p) { return p.t.name + ' ' + p.h + '시간'; }).join(', ');
+    var certRow = 0;
+    try {
+      certRow = appendByHeader_(certSh, [{
+        '기록번호': recNo, '제출일시': now, '성명': name, '이수번호': certCell_(number), '과정명': certCell_(course),
+        '발급기관': certCell_(certText_(req.issuer, 60)), '이수일': date, '총 시간': total, '인정 내역': summary,
+        '파일': saved.getUrl(), '입력': '웹', '비고': certCell_(note)
+      }]);
+      appendByHeader_(certTab_(ss, CERT_TAB.CREDITS), picks.map(function (p) {
+        return {
+          '성명': name, '연수명': p.t.name, '인정 시간': p.h, '이수일': date, '이수번호': certCell_(number),
+          '과정명': certCell_(course), '기록번호': recNo, '입력': '자동'
+        };
+      }));
+      SpreadsheetApp.flush();
+    } catch (err) {
+      // 시트에 못 적었으면 먼저 적은 이수증기록 줄과 올린 PDF도 치워서 반쪽 기록이 남지 않게
+      if (certRow) safe_(function () { certSh.deleteRow(certRow); }, null);
+      safe_(function () { saved.setTrashed(true); }, null);
+      throw err;
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  var data = getCertData_(settings, ss);
+  safe_(function () { certDrawStatus_(ss, data); }, null);
+  return { rec: recNo, count: picks.length, data: data };
+}
+
+function certFmtH_(h) { return String(Math.round(h * 10) / 10); }
+
+/** '이수현황' 탭을 사람 × 연수 표로 다시 그려요 (data: getCertData_ 결과) */
+function certDrawStatus_(ss, data) {
+  var sh = findSheet_(ss, CERT_TAB.STATUS) || ss.insertSheet(CERT_TAB.STATUS);
+  var T = data.trainings, P = data.people;
+  var width = 4 + T.length + 1;
+  var now = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+  var pad = function (row) { while (row.length < width) row.push(''); return row; };
+
+  var title = pad([data.year + '학년도 법정의무연수 이수현황 · ' + now + ' 갱신 · ✅ 이수  🟡 시간 부족  ⬜ 아직  — 해당 없음' +
+    '  ⚠️ 자동으로 다시 그리는 탭이라 여기서 고치면 지워져요 (고칠 땐 인정내역 탭)']);
+  var head = ['소속', '직급', '성명', '구분'].concat(T.map(function (t) { return t.name; })).concat(['이수']);
+  var need = pad(['', '', '필요 시간', ''].concat(T.map(function (t) { return t.need > 0 ? t.need + '시간' : '1회'; })));
+  var COLORS = { done: '#e3f4dc', part: '#fff3c4', none: '#ffffff', na: '#eef0ec' };
+  var rows = [], bgs = [];
+  P.forEach(function (p, pi) {
+    var done = 0, all = 0, bg = ['#ffffff', '#ffffff', '#ffffff', '#ffffff'];
+    var cells = T.map(function (t, ti) {
+      var x = data.cells[pi][ti];
+      bg.push(COLORS[x.s]);
+      if (x.s === 'na') return '—';
+      all++;
+      if (x.s === 'done') { done++; return '✅ ' + certFmtH_(x.h); }
+      if (x.s === 'part') return '🟡 ' + certFmtH_(x.h) + '/' + t.need;
+      return '⬜';
+    });
+    bg.push('#ffffff');
+    rows.push([p.dept, p.rank, p.name, p.group].concat(cells).concat([done + '/' + all]));
+    bgs.push(bg);
+  });
+  var count = pad(['', '', '이수 인원', ''].concat(T.map(function (t, ti) {
+    var n = 0, m = 0;
+    P.forEach(function (p, pi) { var x = data.cells[pi][ti]; if (x.s !== 'na') { m++; if (x.s === 'done') n++; } });
+    return m ? n + '/' + m : '—';
+  })));
+
+  var values = [title, head, need].concat(rows).concat([count]);
+  sh.clear();
+  if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
+  if (sh.getMaxRows() < values.length + 1) sh.insertRowsAfter(sh.getMaxRows(), values.length + 1 - sh.getMaxRows());
+  sh.getRange(1, 1, values.length, width).setValues(values).setVerticalAlignment('middle');
+  sh.getRange(1, 1).setFontWeight('bold');
+  sh.getRange(2, 1, 2, width).setFontWeight('bold').setBackground('#cdeaa8').setWrap(true).setHorizontalAlignment('center');
+  if (rows.length) {
+    sh.getRange(4, 1, rows.length, width).setBackgrounds(bgs);
+    sh.getRange(4, 5, rows.length, T.length + 1).setHorizontalAlignment('center');
+  }
+  sh.getRange(4 + rows.length, 1, 1, width).setFontWeight('bold').setHorizontalAlignment('center').setBackground('#f2f8ea');
+  sh.setFrozenRows(3);
+  sh.setFrozenColumns(4);
+  if (T.length) sh.setColumnWidths(5, T.length, 92);
+  sh.setRowHeight(2, 60);
+}
+
+/** ▶ 메뉴 '📜 이수현황 탭 다시 그리기' (인정내역 탭을 직접 고친 뒤 표를 새로 그릴 때) */
+function certRedrawStatus() {
+  var settings = getSettings_();
+  var ss = getCertBook_(settings);
+  certDrawStatus_(ss, getCertData_(settings, ss));
+  try { SpreadsheetApp.getActive().toast('이수현황 탭을 다시 그렸어요.', '📜 이수증', 5); } catch (e) { console.log('이수현황 탭을 다시 그렸어요.'); }
+}
+
+/**
+ * ▶ 이수증 연결 확인 (처음 한 번 실행 → 드라이브 권한 승인)
+ *   로그에는 이름 없이 숫자만 나와요.
+ */
+function testCert() {
+  var settings = getSettings_();
+  console.log('CERT_SHEET_ID 있음? ' + (settings.CERT_SHEET_ID ? '예' : "아니요 ← 설정 탭에 이수증 시트 주소를 넣어 주세요"));
+  console.log('CERT_FOLDER_ID 있음? ' + (settings.CERT_FOLDER_ID ? '예' : "아니요 ← 설정 탭에 PDF 폴더 주소를 넣어 주세요"));
+  var ss = getCertBook_(settings);
+  console.log('이수증 시트: ' + ss.getName());
+  if (settings.CERT_FOLDER_ID) console.log('PDF 폴더: ' + DriveApp.getFolderById(driveId_(settings.CERT_FOLDER_ID)).getName());
+  var data = getCertData_(settings, ss);
+  console.log(data.year + '학년도 (' + data.period.start + ' ~ ' + data.period.end + ') · 대상자 ' + data.people.length +
+    '명 · 사용 연수 ' + data.trainings.length + '개 · 인정 기록 ' + data.records.length + '줄');
+  data.trainings.forEach(function (t, ti) {
+    var n = 0, m = 0;
+    data.people.forEach(function (p, pi) { var x = data.cells[pi][ti]; if (x.s !== 'na') { m++; if (x.s === 'done') n++; } });
+    console.log('  ' + t.name + ' (' + (t.need || '1회') + (t.need ? '시간' : '') + ', ' + t.start + '~' + t.end + '): 대상 ' + m + '명 / 이수 ' + n + '명');
+  });
+  certDrawStatus_(ss, data);
+  console.log("'이수현황' 탭을 그렸어요.");
 }
 
 
